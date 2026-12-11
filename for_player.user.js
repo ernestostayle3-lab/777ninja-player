@@ -2,7 +2,7 @@
 // @name         777Ninja Player Pack (Battle Skip + Janken + Speed)
 // @namespace    https://777ninja.net/
 // @version      5.0.0
-// @description  Один файл для игрока: бесплатный скип боя (+ авто-скип), помощник Blue Soul Janken (статистика, авто-игра, мгновенные анимации) и ускорение игры (Speedhack: таймеры, анимации, кэш, защита от DevTools-кика). Общее меню и EN/RU.
+// @description  All-in-one player pack: free battle skip (+ auto-skip), Blue Soul Janken helper (stats, auto-play, instant animations) and game speed-up (Speedhack: timers, animations, cache). Shared menu with EN/RU.
 // @match        https://777ninja.net/*
 // @match        http://777ninja.net/*
 // @match        https://*.777ninja.net/*
@@ -224,11 +224,11 @@ const __S777 = (() => {
             text: {
                 en: {
                     label: 'Game Speed', short: 'Speed',
-                    desc: 'Timers, animations, media speed, cache clean-up and DevTools protection.',
+                    desc: 'Timers, animations, media speed and cache clean-up.',
                 },
                 ru: {
                     label: 'Скорость игры', short: 'Скорость',
-                    desc: 'Таймеры, анимации, скорость медиа, очистка кэша и защита от DevTools.',
+                    desc: 'Таймеры, анимации, скорость медиа и очистка кэша.',
                 },
             },
         },
