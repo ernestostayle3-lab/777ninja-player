@@ -1,8 +1,10 @@
 // ==UserScript==
-// @name         777Ninja Player Pack (Battle Skip + Janken + Speed)
+// @name         777Ninja Player Pack (Battle Skip + Janken + Speed + Quests)
 // @namespace    https://777ninja.net/
-// @version      5.3.2
-// @description  All-in-one player pack: free battle skip (+ auto-skip), Blue & Purple Soul Janken helper (stats, auto-play, instant hands, instant opponent search), a Blue/Purple tavern switch with saved state and game speed-up (Speedhack: timers, animations, cache). Shared menu with EN/RU.
+// @version      5.5.3
+// @description  All-in-one player pack: free battle skip (+ auto-skip), Blue & Purple Soul Janken helper (stats, auto-play, instant hands, instant opponent search, Blue/Purple hall switch with saved state), game speed-up (Speedhack: timers, animations, cache), Auto Quests (all Current / Available quests with target and progress, auto-accept / auto-turn-in / stage navigation). Shared menu with EN/RU.
+// @downloadURL  https://raw.githubusercontent.com/ernestostayle3-lab/777ninja-player/main/for_player.user.js
+// @updateURL    https://raw.githubusercontent.com/ernestostayle3-lab/777ninja-player/main/for_player.user.js
 // @match        https://777ninja.net/*
 // @match        http://777ninja.net/*
 // @match        https://*.777ninja.net/*
@@ -26,7 +28,7 @@
 const __S777 = (() => {
     'use strict';
 
-    const VERSION = '5.3.2';
+    const VERSION = '5.5.3';
     // Совместимые ключи хранения: флаги модулей и настройки хаба.
     const STORE_KEY = 's777_features_v2';
     const PREFS_KEY = 's777_hub_prefs_v1';
@@ -238,11 +240,25 @@ const __S777 = (() => {
             text: {
                 en: {
                     label: 'Tavern', short: 'Tavern',
-                    desc: 'Stats, instant animations and auto-play in the Blue and Purple Soul taverns. Instant opponent search.',
+                    desc: 'Stats, instant animations, auto-play and instant opponent search in the Blue and Purple Soul taverns. Hall switch with saved state.',
                 },
                 ru: {
                     label: 'Таверна', short: 'Таверна',
-                    desc: 'Статистика, мгновенные анимации и авто-игра в тавернах Blue Soul и Purple Soul. Мгновенный поиск оппонентов.',
+                    desc: 'Статистика, мгновенные анимации, авто-игра и мгновенный поиск оппонентов в тавернах Blue Soul и Purple Soul. Переключение зала с сохранением.',
+                },
+            },
+        },
+        {
+            id: 'autoquest', flag: 'autoQuest', defaultOn: true, priority: 4,
+            icon: '📜', tabKey: 'autoquest',
+            text: {
+                en: {
+                    label: 'Auto Quests', short: 'Quests',
+                    desc: 'All Current / Available quests with target and progress, auto-accept, auto-turn-in and stage navigation.',
+                },
+                ru: {
+                    label: 'Авто-квесты', short: 'Квесты',
+                    desc: 'Все задания Current / Available с целью и прогрессом, авто-приём, авто-сдача и прохождение стадий.',
                 },
             },
         },
@@ -923,6 +939,8 @@ const __S777 = (() => {
         if (!shadow) return;
         const btn = shadow.querySelector('.s777-pill');
         if (!btn) return;
+        // Изменился размер/масштаб окна — иконка не должна оставаться за краем.
+        applyPillGeometry();
         const speed = currentSpeed();
         const badge = btn.querySelector('.s777-pill-badge');
         if (badge) {
@@ -1177,11 +1195,19 @@ const __S777 = (() => {
         const el = shadow ? shadow.querySelector('.s777-pill') : null;
         const pw = el && el.offsetWidth > 0 ? el.offsetWidth : 89;
         const ph = el && el.offsetHeight > 0 ? el.offsetHeight : 36;
-        const x = clampNum(prefs.pillX, 0, Math.max(0, vp.w - pw));
-        const y = clampNum(prefs.pillY, 0, Math.max(0, vp.h - ph));
+        const x = Math.round(clampNum(prefs.pillX, 0, Math.max(0, vp.w - pw)));
+        const y = Math.round(clampNum(prefs.pillY, 0, Math.max(0, vp.h - ph)));
+        // Окно браузера уменьшили или отмасштабировали — возвращаем иконку
+        // внутрь видимой области и запоминаем новую позицию, иначе она так и
+        // осталась бы за правым/нижним краем на старых координатах.
+        if (x !== prefs.pillX || y !== prefs.pillY) {
+            prefs.pillX = x;
+            prefs.pillY = y;
+            savePrefs();
+        }
         try {
-            hub.style.setProperty('--s777-pill-x', Math.round(x) + 'px');
-            hub.style.setProperty('--s777-pill-y', Math.round(y) + 'px');
+            hub.style.setProperty('--s777-pill-x', x + 'px');
+            hub.style.setProperty('--s777-pill-y', y + 'px');
         } catch { /* ignore */ }
     }
 
@@ -1688,11 +1714,23 @@ const __S777 = (() => {
             }
         } catch { /* ignore */ }
         try {
-            win.addEventListener('resize', () => {
+            const onViewportResize = () => {
                 if (resizeRaf) return;
                 const sched = typeof win.requestAnimationFrame === 'function' ? win.requestAnimationFrame.bind(win) : (fn) => win.setTimeout(fn, 50);
-                resizeRaf = sched(() => { resizeRaf = 0; syncUi(); });
-            });
+                resizeRaf = sched(() => {
+                    resizeRaf = 0;
+                    syncUi();
+                    try { applyPillGeometry(); } catch { /* ignore */ }
+                });
+            };
+            win.addEventListener('resize', onViewportResize);
+            // Пинч-зум/мобильный масштаб меняет visualViewport без window.resize.
+            try {
+                if (win.visualViewport && typeof win.visualViewport.addEventListener === 'function') {
+                    win.visualViewport.addEventListener('resize', onViewportResize);
+                }
+            } catch { /* ignore */ }
+            try { win.addEventListener('orientationchange', onViewportResize); } catch { /* ignore */ }
         } catch { /* ignore */ }
     }
 
@@ -5094,7 +5132,11 @@ if (__S777.enabled('janken')) {
  *    перехватываются gotoAndPlay и delay-опа кадров, скрипты игры
  *    (playTalk/endMovie) выполняются, а видимой анимации нет.
  * 6. Зал таверны (Blue/Purple Soul) выбирается в панели: авто-старт жмёт
- *    кнопку зала mc_MornBtn_<slot> (0 — Blue, 1 — Purple). Выбор сохраняется
+ *    кнопку зала mc_MornBtn_<slot>. Номер слота — это позиция зала в текущем
+ *    списке, и она зависит от страницы таверны (в Tavern_Grade на первых
+ *    страницах [Blue, Purple], с третьей — [Purple, Gold]). Поэтому зал
+ *    определяется по символу, из которого игра собрала кнопку
+ *    (KeyBlue/KeyPurple), а слот — только запасной вариант. Выбор сохраняется
  *    в настройках и применяется сразу, без перезагрузки.
  * 7. Поиск оппонентов гасится окном «Мгновенный поиск»: при появлении
  *    списка залов и между кликом и окном моры все играющие клипы таверны
@@ -5527,12 +5569,20 @@ if (__S777.enabled('janken')) {
     const LS_POS = 'ninja777_janken_pos_v1';
 
     // Два зала таверны: Blue Soul и Purple Soul. На экране списка каждый зал —
-    // отдельная кнопка mc_MornBtn_N (N — позиция в списке). Blue Soul первая,
-    // Purple Soul вторая. Если игра переставит залы, достаточно поправить slot.
+    // отдельная кнопка mc_MornBtn_N (N — позиция в списке). Позиция НЕ
+    // постоянная: в данных игры (Tavern_Grade) на первых страницах залы
+    // [Blue, Purple], а с третьей — [Purple, Gold]. Поэтому основой служит
+    // символ, из которого игра собрала кнопку (KeyBlue/KeyPurple), а slot
+    // остаётся запасным ориентиром для нестандартных сборок клиента.
     const SOULS = [
         { id: 'blue', slot: 0, labelKey: 'soulBlue' },
         { id: 'purple', slot: 1, labelKey: 'soulPurple' },
     ];
+    // TProcessorWindowTavernHeroList создаёт залы через
+    // CreateDisplayObjectInstance("KeyBlue"/"KeyPurple"). У такого клипа
+    // constructor.name равен имени символа и переживает переименование в
+    // mc_MornBtn_N, так что зал можно узнать на любой странице таверны.
+    const SOUL_CLASS = { blue: 'KeyBlue', purple: 'KeyPurple' };
     function soulById(id) {
         for (const s of SOULS) { if (s.id === id) return s; }
         return SOULS[0];
@@ -6619,14 +6669,34 @@ if (__S777.enabled('janken')) {
 
     // В декомпилированном коде кнопки залов называются mc_MornBtn_0..4
     // (опечатка игры, не mc_moraBtn). Старое имя оставлено как запасной
-    // вариант, а номер — это позиция зала в списке: Blue Soul = 0,
-    // Purple Soul = 1 (см. SOULS).
+    // вариант. Номер — позиция в списке, а не тип зала: на разных страницах
+    // таверны порядок разный, поэтому основной признак — класс клипа
+    // (KeyBlue/KeyPurple), см. SOUL_CLASS.
     const START_BTN_PREFIXES = ['mc_MornBtn_', 'mc_moraBtn_'];
     const START_BTN_SLOTS = 8;
     // Авто-старт: первый клик — сразу, как только показался список героев.
     // Повторы — только если клик не сработал; лимит — чтобы не спамить.
     const AUTO_START_RETRY_MS = 600;
     const AUTO_START_MAX_TRIES = 6;
+
+    // Имя символа, из которого игра собрала клип. У кнопок зала это
+    // KeyBlue/KeyPurple; у служебных кнопок — KeyTen (x10), KeyWin, KeyViolent.
+    // Если конструктор недоступен (иная сборка клиента) — пустая строка.
+    function startButtonClass(node) {
+        try {
+            const ctor = node && node.$flash && node.$flash.constructor;
+            const name = ctor && ctor.name;
+            if (typeof name === 'string' && name) {
+                const dot = name.lastIndexOf('.');
+                const short = dot >= 0 ? name.slice(dot + 1) : name;
+                // Берём только символы залов/служебных кнопок (KeyBlue,
+                // KeyPurple, KeyTen...). Прочие имена (Object, MovieClip)
+                // означают, что конструктор не от библиотеки — не доверяем.
+                if (/^Key[A-Z]/.test(short)) return short;
+            }
+        } catch { /* ignore */ }
+        return '';
+    }
 
     function visibleStartButtons() {
         const seen = new Set();
@@ -6635,7 +6705,10 @@ if (__S777.enabled('janken')) {
             for (let i = 0; i < START_BTN_SLOTS; i++) {
                 if (seen.has(i)) continue;
                 const node = findVisibleNamed(prefix + i);
-                if (node) { seen.add(i); out.push({ slot: i, name: prefix + i, node }); }
+                if (node) {
+                    seen.add(i);
+                    out.push({ slot: i, name: prefix + i, node, cls: startButtonClass(node) });
+                }
             }
         }
         return out;
@@ -6644,11 +6717,21 @@ if (__S777.enabled('janken')) {
     function findStartButton() {
         const soul = soulById(cfg.soul);
         const buttons = visibleStartButtons();
-        for (const b of buttons) {
-            if (b.slot === soul.slot) return b.node;
+        if (!buttons.length) return null;
+        // 1. Точное совпадение по символу: работает на любой странице, даже
+        //    когда Purple стоит первым, а не вторым.
+        const known = buttons.some((b) => b.cls);
+        if (known) {
+            const want = SOUL_CLASS[soul.id];
+            const hit = buttons.find((b) => b.cls === want);
+            // Классы читаются, но нужного зала в списке нет (например, Blue
+            // ещё не открыт) — чужой зал не жмём.
+            return hit ? hit.node : null;
         }
-        // Запасной вариант: если в списке всего два зала, а ожидаемый слот не
-        // совпал — Purple Soul это единственный зал, кроме первого.
+        // 2. Классы недоступны — по позиции (старое поведение).
+        const bySlot = buttons.find((b) => b.slot === soul.slot);
+        if (bySlot) return bySlot.node;
+        // 3. Последний шанс: два зала, а ожидаемый слот не совпал.
         if (soul.slot !== 0 && buttons.length === 2) {
             const other = buttons.find((b) => b.slot !== 0);
             if (other) return other.node;
@@ -6689,10 +6772,12 @@ if (__S777.enabled('janken')) {
             state.autoStartTries = 0;
             state.autoStartAt = 0;
             // Один раз на появление списка: какие залы реально видит игра.
-            // Помогает проверить слот, если Purple Soul окажется не на 1.
+            // Символ (?KeyPurple) показывает настоящий зал, имя — позицию.
             try {
                 const seen = visibleStartButtons();
-                if (seen.length) log('soul list: ' + seen.map((b) => b.name).join(', '));
+                if (seen.length) {
+                    log('soul list: ' + seen.map((b) => b.name + (b.cls ? '=' + b.cls : '')).join(', '));
+                }
             } catch { /* ignore */ }
         }
         // Ограничение только против «залипания»: если кнопка не сработала
@@ -7388,3 +7473,5062 @@ if (__S777.enabled('janken')) {
 })();
 }
 
+// =====================================================================
+// Встроенный модуль: Auto Quests (auto-quest.user.js) — флаг «autoQuest»
+// =====================================================================
+if (__S777.enabled('autoQuest')) {
+/*
+ * Как это работает
+ * ----------------
+ * В игре есть два списка заданий (main story Task/Quest, не DailyTask):
+ *   • MainQuestsCanAccept / SubQuestsCanAccept — доступные (STATE_ACCEPT = 0);
+ *   • MainQuestsAlreadyAccept / SubQuestsAlreadyAccept — текущие
+ *     (STATE_TASKING = 1, STATE_TASKBACK = 2, STATE_ALREADYBACK = 3).
+ * Оба списка живут в `SLogicsCore.Character` и общие с процессором
+ * `Processors.Game.Lobby.Quests.TProcessorQuest`.
+ *
+ * Модуль:
+ *   1. патчит прототип TProcessorQuest (Mount/LogicsPerform), чтобы поймать
+ *      живой экземпляр и вызывать его же методы, а не собирать пакеты руками;
+ *   2. доступные задания принимает через `PerformPacket_CS_UserTaskReq`
+ *      (ACTIONID_ACCEPT = 0), готовые к сдаче — ACTIONID_COMPLETE = 1;
+ *   3. для текущих заданий в работе в обычном режиме вызывает `HandleSearchWay` —
+ *      это тот же «Go!», что и кнопка в панели квестов: персонаж сам идёт к NPC,
+ *      на карту мира или на вход в стадию (включая «Clear stage»).
+ *   4. в «мгновенном» режиме (галочка «мгновенно», `cfg.instant`) персонаж
+ *      никуда не идёт: приём, сдача и попытка закрыть активное задание идут
+ *      только пакетами `CS_Task_QuestActionReq`. Ответ сервера
+ *      (`SC_Task_QuestActionRet`, `ResultCode`) пишется в журнал; после отказа
+ *      пакет повторяется с длинной паузой. Если открыт модуль Battle Skip, ему
+ *      автоматически включается «авто-скип», чтобы бой не проигрывался.
+ *   5. задания типа `QuestEventTypeKillMonster` (например, «иди на Тропу и
+ *      отбей вторжение (0/1)») НЕЛЬЗЯ сдать запросом до боя. Цепочка целиком
+ *      пакетная: город → `CS_Enter_WorldMap`, карта мира → `CS_Enter_Hurdle`,
+ *      бой → `CS_BattleStart(0)`, зачищенный слой → `CS_LOBBY_Hurdle_EnterNextLayer`
+ *      (повторяется до `SC_StarInfo`). Сдача `ACTION_COMPLETE` отправляется
+ *      только после `CurrentfKillTime >= KillTime`.
+ *   6. после `SC_StarInfo` модуль сам просит `CS_LOBBY_Enter_Town` с
+ *      `Character.TownID` — персонаж возвращается в NoviceVillage, не оставаясь
+ *      в пройденной стадии. Перед боем открытая клиентом миссия
+ *      (`FSceneModel.MissionId`) сверяется с заданием и последним входом
+ *      (`state.enterTry`): чужая стадия не воюется, модуль выходит в город и
+ *      перецеливается. Повторный Stage cleared тоже сразу уводит в город.
+ *   7. награду стадии (три карточки `TPassNodalWindow`) забирает сам: при
+ *      бесплатном VIP-просмотре берёт лучшую, иначе — карточку, которая в
+ *      прошлый раз оказалась лучшей на этой миссии (или среднюю); окно
+ *      закрывает сразу после выбора, без пауз на анимацию.
+ *   8. проигранный кампанийный бой (`SC_SingleBattleResult`, `FIsWin = false`)
+ *      сразу останавливает автоматику и серию стамины: после поражения нет ни
+ *      повторного BattleStart, ни ожидания «бой идёт». Окно поражения остаётся
+ *      игроку.
+ *
+ * ВАЖНО: мгновенное закрытие активного задания возможно только если сервер это
+ * разрешает (флаг задания `Instant`); иначе он вернёт код ошибки, и задание
+ * останется в списке. Прогресс kill-заданий сервер считает по боям — их не
+ * подменить запросом, помогает только авто-скип анимации. Финальное
+ * подтверждение результата всегда за игроком.
+ */
+
+(function () {
+    'use strict';
+
+    // ------------------------------------------------------------------ окружение
+    const win = (() => {
+        const w = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
+        try { return w?.wrappedJSObject || w; } catch { return w; }
+    })();
+
+    /* all-in-one guard отключён: модуль встроен */
+
+
+    // Клиент — ES-модуль: его namespace не попадает в window.i. Перехватываем
+    // play.js и кладём namespace в __NW_GAME__/i, иначе getGame() не найдёт игру.
+    (function installGameCapture() {
+        const marker = '/*__NW_CAPTURE_V2__*/';
+        const inject = (text) => {
+            if (typeof text !== 'string' || text.indexOf(marker) >= 0) return text;
+            return text + '\n;' + marker + 'try{var __nw=null;' +
+                'var __safe=function(o,k){try{var d=Object.getOwnPropertyDescriptor(o,k);return !!(d&&Object.prototype.hasOwnProperty.call(d,"value")&&d.value);}catch(e){return false;}};' +
+                'try{if(typeof i!=="undefined"&&i&&(typeof i==="object"||typeof i==="function"))__nw=i;}catch(e){}' +
+                'if(!__nw){try{var __ks=Object.keys(globalThis);for(var __ki=0;__ki<__ks.length;__ki++){var __v=globalThis[__ks[__ki]];' +
+                'if(__v&&typeof __v==="object"&&__safe(__v,"SLogicsCore")&&__safe(__v,"SNetworkCore")){__nw=__v;break;}}}catch(e){}}' +
+                'if(__nw){globalThis.__NW_GAME__=__nw;globalThis.i=__nw;try{console.log("[auto-quest] game captured");}catch(e){}' +
+                // Ловим живые экземпляры процессоров в момент создания. Прототипы
+                // можно пропатчить и раньше, но экземпляр — надёжнее: сцены и
+                // трекер заданий не зависят от того, вызвался ли Mount/LogicsPerform.
+                'try{var __aqHook=function(__name,__kind){var __C=__nw[__name];if(typeof __C!=="function"||__C.__aqHooked)return;' +
+                'var __W=class extends __C{constructor(){super(...arguments);try{if(typeof globalThis.__AQ_ON_PROC__==="function")globalThis.__AQ_ON_PROC__(__kind,this);}catch(e){}}};' +
+                '__W.__aqHooked=true;try{__W.__qname=__C.__qname;}catch(e){}__nw[__name]=__W;};' +
+                '__aqHook("TProcessorLobby","lobby");__aqHook("TProcessorQuest","quest");' +
+                '__aqHook("TProcessorBattleScene","battle");__aqHook("TProcessorWorldMap","world");}catch(e){}' +
+                'try{if(typeof globalThis.__AQ_ON_CAPTURE__==="function")globalThis.__AQ_ON_CAPTURE__(__nw);}catch(e){try{console.warn("[auto-quest] oncapture",e);}catch(e2){}}}' +
+                '}catch(e){try{console.warn("[auto-quest] capture error",e);}catch(e2){}}\n';
+        };
+        const install = (w) => {
+            if (!w) return;
+            try {
+                if (w.__S777_CAPTURE_INSTALLED__) return;
+                w.__S777_CAPTURE_INSTALLED__ = true;
+            } catch { return; }
+            try {
+                if (typeof w.fetch === 'function' && !w.__S777_FETCH_HOOKED__) {
+                    const nativeFetch = w.fetch.bind(w);
+                    w.__S777_FETCH_HOOKED__ = true;
+                    w.fetch = function (input, init) {
+                        let url = '';
+                        try { url = typeof input === 'string' ? input : (input && input.url) || ''; } catch { /* ignore */ }
+                        if (!/play\.js(?:[?#]|$)/i.test(url)) return nativeFetch(input, init);
+                        return nativeFetch(input, init).then((res) => {
+                            if (!res || !res.ok) return res;
+                            return res.text().then((text) => {
+                                let headers;
+                                try { headers = new w.Headers(res.headers); headers.delete('content-length'); } catch { /* ignore */ }
+                                return new w.Response(inject(text), {
+                                    status: res.status, statusText: res.statusText, headers,
+                                });
+                            });
+                        });
+                    };
+                }
+            } catch { /* ignore */ }
+            try {
+                const proto = w.HTMLScriptElement && w.HTMLScriptElement.prototype;
+                const desc = proto && Object.getOwnPropertyDescriptor(proto, 'src');
+                if (desc && typeof desc.set === 'function' && !proto.__S777_SRC_HOOKED__) {
+                    const nativeSet = desc.set;
+                    Object.defineProperty(proto, 'src', {
+                        configurable: true,
+                        enumerable: desc.enumerable,
+                        get() { return desc.get.call(this); },
+                        set(value) {
+                            try {
+                                if (typeof value === 'string' && /play\.js(?:[?#]|$)/i.test(value) && !this.__S777_SRC_HANDLED__) {
+                                    this.__S777_SRC_HANDLED__ = true;
+                                    const el = this;
+                                    w.fetch(value, { credentials: 'same-origin' }).then((r) => r.text()).then((text) => {
+                                        const url = w.URL.createObjectURL(new w.Blob([inject(text)], { type: 'text/javascript' }));
+                                        nativeSet.call(el, url);
+                                        el.addEventListener('load', () => {
+                                            try { w.URL.revokeObjectURL(url); } catch { /* ignore */ }
+                                        }, { once: true });
+                                    }).catch(() => nativeSet.call(el, value));
+                                    return;
+                                }
+                            } catch { /* ignore */ }
+                            nativeSet.call(this, value);
+                        },
+                    });
+                    proto.__S777_SRC_HOOKED__ = true;
+                }
+            } catch { /* ignore */ }
+            try {
+                const elProto = w.Element && w.Element.prototype;
+                if (elProto && typeof elProto.setAttribute === 'function' && !elProto.__S777_ATTR_HOOKED__) {
+                    const nativeAttr = elProto.setAttribute;
+                    elProto.setAttribute = function (name, value) {
+                        try {
+                            if (String(name).toLowerCase() === 'src' && this && this.tagName === 'SCRIPT' &&
+                                typeof value === 'string' && /play\.js(?:[?#]|$)/i.test(value) && !this.__S777_SRC_HANDLED__) {
+                                this.__S777_SRC_HANDLED__ = true;
+                                const el = this;
+                                w.fetch(value, { credentials: 'same-origin' }).then((r) => r.text()).then((text) => {
+                                    const url = w.URL.createObjectURL(new w.Blob([inject(text)], { type: 'text/javascript' }));
+                                    nativeAttr.call(el, name, url);
+                                    el.addEventListener('load', () => {
+                                        try { w.URL.revokeObjectURL(url); } catch { /* ignore */ }
+                                    }, { once: true });
+                                }).catch(() => nativeAttr.call(el, name, value));
+                                return;
+                            }
+                        } catch { /* ignore */ }
+                        return nativeAttr.call(this, name, value);
+                    };
+                    elProto.__S777_ATTR_HOOKED__ = true;
+                }
+            } catch { /* ignore */ }
+        };
+        const scan = (w, depth) => {
+            if (!w || depth > 8) return;
+            install(w);
+            try {
+                for (let n = 0; n < w.frames.length; n++) scan(w.frames[n], depth + 1);
+            } catch { /* cross-origin */ }
+        };
+        try { scan(win.top || win, 0); } catch { /* ignore */ }
+        try { setInterval(() => { try { scan(win.top || win, 0); } catch { /* ignore */ } }, 1000); } catch { /* ignore */ }
+    })();
+
+    const LOG_PREFIX = '[auto-quest]';
+    const CFG_KEY = 'aq_cfg_v1';
+    const MODULE_VERSION = '1.10.17';
+    // Уровни журнала: в панели каждая строка окрашена, в консоли — префикс.
+    const LOG_LEVELS = { info: '·', action: '▶', ok: '✓', warn: '!', err: '✕' };
+    const LOG_LIMIT = 200;       // сколько строк хранить
+    const LOG_DEDUP_MS = 12000;  // одинаковые строки схлопываются в «×N»
+
+    function log(...args) {
+        try { console.log(LOG_PREFIX, ...args); } catch { /* ignore */ }
+    }
+
+    // Время с миллисекундами: по нему видно, какая именно стадия цепочки
+    // занимает время (раньше строки шли с точностью до секунды).
+    function stamp() {
+        try {
+            const d = new Date();
+            const p = (n, w) => String(n).padStart(w || 2, '0');
+            return p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds()) +
+                '.' + p(d.getMilliseconds(), 3);
+        } catch { return ''; }
+    }
+
+    function num(v, def = 0) {
+        const n = Number(v);
+        return Number.isFinite(n) ? n : def;
+    }
+
+    function loadJSON(key, def) {
+        try {
+            const raw = win.localStorage && win.localStorage.getItem(key);
+            if (!raw) return def;
+            const v = JSON.parse(raw);
+            return v == null ? def : v;
+        } catch { return def; }
+    }
+    function saveJSON(key, value) {
+        try { win.localStorage && win.localStorage.setItem(key, JSON.stringify(value)); } catch { /* ignore */ }
+    }
+
+    // ------------------------------------------------------------------ i18n
+    // EN — язык первого запуска, RU — второй. Язык берётся из хаба __S777
+    // (кнопка EN/RU в его тулбаре) и применяется к панели на лету; отдельный
+    // модуль без хаба запоминает выбор в localStorage. Внутренние журналы и
+    // диагностические строки остаются русскими: это технический вывод, а не
+    // интерфейс, и по ним настроены тесты. На экран статус попадает через
+    // ключи (status.* / reason.*), поэтому подпись переводится, а state.*
+    // продолжает хранить исходный русский текст для диагностики.
+    const AQ_LANGS = ['en', 'ru'];
+    const AQ_DEFAULT_LANG = 'en';
+    const AQ_LANG_KEY = 'aq_lang_v1';
+    const AQ_I18N = {
+        en: {
+            'panel.title': 'Auto Quests',
+            'panel.subtitle': 'quests · battles · return',
+            'panel.langTitle': 'Interface language',
+            'master.on': 'Automation: ON',
+            'master.off': 'Automation: OFF',
+            'master.titleOn': 'Automation is on — click to pause quests, battles and returns',
+            'master.titleOff': 'Automation is off — click to resume quests, battles and returns',
+            'sec.options': 'Options',
+            'sec.spend': 'Spend Vitality',
+            'toggle.instant': 'Instant',
+            'toggle.accept': 'Accept',
+            'toggle.complete': 'Complete',
+            'toggle.go': 'Go',
+            'toggle.fight': 'Fight',
+            'toggle.home': 'Return',
+            'hint.instant': 'Packets only: no NPC travel, close quests with requests; battles auto-skip',
+            'hint.accept': 'Accept available quests',
+            'hint.complete': 'Complete quests that are ready to turn in',
+            'hint.go': 'Walk the character to the current quest target',
+            'hint.fight': 'Kill quests: fight first, turn in only after progress',
+            'hint.home': 'Return to town after a cleared stage',
+            'btn.scan': 'Scan',
+            'btn.scanHint': 'Re-read the quest lists',
+            'btn.copy': 'copy',
+            'btn.copyTitle': 'Copy the journal to the clipboard',
+            'btn.clear': 'clear',
+            'btn.clearTitle': 'Clear the journal',
+            'status.idle': 'Idle',
+            'status.waitingGame': 'Waiting for game',
+            'status.waitingChar': 'Waiting for character',
+            'status.paused': 'Paused',
+            'status.running': 'Running',
+            'status.spending': 'Spending Vitality',
+            'reason.autoOff': 'automation off',
+            'reason.defeat': 'battle lost',
+            'reason.badGroups': 'Monsters Left {groups}, expected 3 — automation off',
+            'reason.noProc': 'quest processor not found yet',
+            'reason.modeInstant': 'instant · {available} available · {current} current{extra}',
+            'reason.modeWalk': 'with NPC travel · {available} available · {current} current{extra}',
+            'reason.noVitality': 'no vitality ({value}), waiting for recovery',
+            'reason.fight': 'battle needed: {quest}{progress}',
+            'reason.fightOff': 'battle off: {quest}{progress}',
+            'reason.returning': 'returning to town',
+            'reason.spend': '{stage} · {done}/{total}',
+            'stamina.label': 'Vitality: {value}',
+            'stamina.unknown': '?',
+            'stamina.value': '{total}/{max}{buff}',
+            'stamina.buff': ' (reserve {buff})',
+            'stamina.low': ' · not enough, waiting for recovery (1 per 30 min)',
+            'spend.label': 'Amount (1 per clear)',
+            'spend.hint': 'Go: clear the latest available stage N times (1 Vitality per clear). Entry must show Monsters Left: 3.',
+            'spend.progress': 'Spending: {done}/{total} · {stage}',
+            'spend.done': 'Done: {done}/{total} stages cleared',
+            'spend.stopped': 'Stopped: {done}/{total}',
+            'spend.defeat': 'Stopped: battle lost ({done}/{total})',
+            'spend.noVitality': 'No Vitality left: {done}/{total}',
+            'spend.noVitalityServer': 'Server refused (code 86): {done}/{total}',
+            'spend.wrongMission': 'Wrong mission opened: {stage} · {done}/{total}',
+            'spend.enterFailed': 'Cannot enter: {stage} (code {code}) · {done}/{total}',
+            'spend.noStage': 'No available stage — see the journal for details',
+            'spend.groupsNotThree': 'Stage entry: Monsters Left {groups}, expected 3 — stopped, returning to town ({done}/{total})',
+            'btn.spendGo': 'Go!',
+            'btn.spendGoHint': 'Spend Vitality: clear the latest available stage N times',
+            'btn.spendStop': 'Stop',
+            'btn.spendStopHint': 'Stop spending Vitality',
+            'available': 'Available',
+            'current': 'Current',
+            'noQuests': 'No quests',
+            'stats': 'Total: accepted {accepted} · completed {completed} · battles {battles} · layers {layers} · stages {stages} · escapes {escapes} · rejects {rejected}',
+            'server': 'Server: #{id} {state}',
+            'serverOk': 'ok',
+            'serverCode': 'code {code}',
+            'delays.title': '⏱ Delays, seconds',
+            'delays.hint': 'Values apply immediately; the cycle period restarts the timer.',
+            'unit.seconds': 's',
+            'preset.fast': 'Fast',
+            'preset.normal': 'Normal',
+            'preset.careful': 'Careful',
+            'preset.reset': 'Reset',
+            'log.title': 'Journal',
+            'log.empty': 'Journal is empty',
+            'qstate.accept': 'available',
+            'qstate.task': 'in progress',
+            'qstate.back': 'ready',
+            'qstate.done': 'done',
+            'qstate.unknown': '?',
+            'locked.badge': 'lvl {need}',
+            'locked.title': 'Requires level {need} — your level is {you}',
+            'info.automation': 'Automation: {state} · mode: {mode}',
+            'info.on': 'ON',
+            'info.off': 'OFF',
+            'info.modeInstant': 'instant (requests only)',
+            'info.modeWalk': 'walking to NPC',
+            'info.return': 'Return to town: {yes}',
+            'info.yes': 'yes',
+            'info.no': 'no',
+            'info.counts': 'Available: {available} · Current: {current} · tracker: {tracker}',
+            'info.trackerYes': 'yes',
+            'info.trackerNo': 'no',
+            'info.stamina': 'Vitality: {value}{low}',
+            'info.low': ' · not enough, waiting for recovery (1 per 30 min)',
+            'info.stats': 'Total: accepted {accepted} · completed {completed} · battles {battles} · layers {layers} · stages {stages} · escapes {escapes} · rejects {rejected}',
+            'info.delays': 'Delays: cycle {tick} · battle {combat} · accept {accept}',
+            'info.server': 'Server: #{id} {state}',
+            'info.availableHead': '— available —',
+            'info.currentHead': '— current —',
+            'info.noData': 'no quest data',
+            'menu.masterOn': '📜 Auto Quests — automation ON',
+            'menu.masterOff': '📜 Auto Quests — automation OFF',
+            'menu.masterTitle': 'Toggle all auto-quest automation without reloading',
+        },
+        ru: {
+            'panel.title': 'Авто-квесты',
+            'panel.subtitle': 'задания · бои · возврат',
+            'panel.langTitle': 'Язык интерфейса',
+            'master.on': 'Авто: ВКЛ',
+            'master.off': 'Авто: ВЫКЛ',
+            'master.titleOn': 'автоматика включена — нажмите, чтобы выключить',
+            'master.titleOff': 'автоматика выключена — нажмите, чтобы включить',
+            'sec.options': 'Настройки',
+            'sec.spend': 'Потратить стамину',
+            'toggle.instant': 'мгновенно',
+            'toggle.accept': 'принимать',
+            'toggle.complete': 'сдавать',
+            'toggle.go': 'вести',
+            'toggle.fight': 'бой',
+            'toggle.home': 'в город',
+            'hint.instant': 'только пакеты: не ходить к NPC, закрывать задания запросом; бои — авто-скип',
+            'hint.accept': 'принимать доступные задания',
+            'hint.complete': 'сдавать задания, готовые к сдаче',
+            'hint.go': 'вести персонажа к цели текущего задания',
+            'hint.fight': 'kill-задания: сначала бой, сдача только после прогресса',
+            'hint.home': 'после пройденной стадии возвращаться в город',
+            'btn.scan': 'Сканировать',
+            'btn.scanHint': 'перечитать списки заданий',
+            'btn.copy': 'копировать',
+            'btn.copyTitle': 'скопировать журнал',
+            'btn.clear': 'очистить',
+            'btn.clearTitle': 'очистить журнал',
+            'status.idle': 'ожидание',
+            'status.waitingGame': 'ожидание игры',
+            'status.waitingChar': 'ожидание персонажа',
+            'status.paused': 'пауза',
+            'status.running': 'работает',
+            'status.spending': 'трата стамины',
+            'reason.autoOff': 'авто выключено',
+            'reason.defeat': 'бой проигран',
+            'reason.badGroups': 'Monsters Left {groups}, а нужно 3 — автоматика выключена',
+            'reason.noProc': 'процессор заданий ещё не найден',
+            'reason.modeInstant': 'мгновенно · {available} доступно · {current} текущих{extra}',
+            'reason.modeWalk': 'с переходом · {available} доступно · {current} текущих{extra}',
+            'reason.noVitality': 'нет выносливости ({value}), жду восстановления',
+            'reason.fight': 'нужен бой: {quest}{progress}',
+            'reason.fightOff': 'бой выключен: {quest}{progress}',
+            'reason.returning': 'возврат в город',
+            'reason.spend': '{stage} · {done}/{total}',
+            'stamina.label': 'Выносливость: {value}',
+            'stamina.unknown': '?',
+            'stamina.value': '{total}/{max}{buff}',
+            'stamina.buff': ' (запас {buff})',
+            'stamina.low': ' · не хватает, жду восстановления (1 за 30 мин)',
+            'spend.label': 'Количество (1 за проход)',
+            'spend.hint': 'Go: пройти последнюю доступную стадию N раз (1 выносливость за проход). На входе должно быть Monsters Left: 3.',
+            'spend.progress': 'Трата: {done}/{total} · {stage}',
+            'spend.done': 'Готово: пройдено {done}/{total} стадий',
+            'spend.stopped': 'Остановлено: {done}/{total}',
+            'spend.defeat': 'Остановлено: бой проигран ({done}/{total})',
+            'spend.noVitality': 'Выносливость 0: {done}/{total}',
+            'spend.noVitalityServer': 'Сервер отказал (код 86): {done}/{total}',
+            'spend.wrongMission': 'Открыта чужая миссия: {stage} · {done}/{total}',
+            'spend.enterFailed': 'Не пускает: {stage} (код {code}) · {done}/{total}',
+            'spend.noStage': 'Нет доступной стадии — подробности в журнале',
+            'spend.groupsNotThree': 'На входе Monsters Left {groups}, а должно быть 3 — остановлено, выхожу в город ({done}/{total})',
+            'btn.spendGo': 'Go!',
+            'btn.spendGoHint': 'потратить выносливость: пройти последнюю доступную стадию N раз',
+            'btn.spendStop': 'Стоп',
+            'btn.spendStopHint': 'остановить трату выносливости',
+            'available': 'Доступно',
+            'current': 'Текущие',
+            'noQuests': 'нет заданий',
+            'stats': 'Итог: принято {accepted} · сдано {completed} · бой {battles} · слои {layers} · стадии {stages} · выходы {escapes} · отказы {rejected}',
+            'server': 'Сервер: #{id} {state}',
+            'serverOk': 'ок',
+            'serverCode': 'код {code}',
+            'delays.title': '⏱ задержки, секунды',
+            'delays.hint': 'значения применяются сразу; период цикла перезапускает таймер',
+            'unit.seconds': 'с',
+            'preset.fast': 'быстро',
+            'preset.normal': 'обычно',
+            'preset.careful': 'осторожно',
+            'preset.reset': 'сбросить',
+            'log.title': 'журнал',
+            'log.empty': 'журнал пуст',
+            'qstate.accept': 'доступно',
+            'qstate.task': 'в работе',
+            'qstate.back': 'к сдаче',
+            'qstate.done': 'завершено',
+            'qstate.unknown': '?',
+            'locked.badge': 'ур. {need}',
+            'locked.title': 'нужен уровень {need} — у вас {you}',
+            'info.automation': 'Автоматика: {state} · режим: {mode}',
+            'info.on': 'ВКЛ',
+            'info.off': 'ВЫКЛ',
+            'info.modeInstant': 'мгновенно (только запросы)',
+            'info.modeWalk': 'с переходом к NPC',
+            'info.return': 'Возврат в город: {yes}',
+            'info.yes': 'да',
+            'info.no': 'нет',
+            'info.counts': 'Доступно: {available} · Текущие: {current} · трекер: {tracker}',
+            'info.trackerYes': 'да',
+            'info.trackerNo': 'нет',
+            'info.stamina': 'Выносливость: {value}{low}',
+            'info.low': ' · не хватает, жду восстановления (1 за 30 мин)',
+            'info.stats': 'Итог: принято {accepted} · сдано {completed} · бой {battles} · слои {layers} · стадии {stages} · выходы {escapes} · отказы {rejected}',
+            'info.delays': 'Задержки: цикл {tick} · бой {combat} · приём {accept}',
+            'info.server': 'Сервер: #{id} {state}',
+            'info.availableHead': '— доступные —',
+            'info.currentHead': '— текущие —',
+            'info.noData': 'нет данных о заданиях',
+            'menu.masterOn': '📜 Авто-квесты — автоматика ВКЛ',
+            'menu.masterOff': '📜 Авто-квесты — автоматика ВЫКЛ',
+            'menu.masterTitle': 'Включить или выключить всю автоматику авто-квестов без перезагрузки',
+        },
+    };
+
+    function hubApi() {
+        // Хаб живёт в верхнем окне: панель игрового iframe монтируется туда,
+        // поэтому top.__S777_ALL__ важнее локального API.
+        try {
+            const top = win.top;
+            if (top && top !== win && top.__S777_ALL__) return top.__S777_ALL__;
+        } catch { /* cross-origin */ }
+        try { return win.__S777_ALL__ || null; } catch { return null; }
+    }
+
+    function normUiLang(value) {
+        const code = String(value == null ? '' : value).toLowerCase();
+        return AQ_LANGS.indexOf(code) >= 0 ? code : AQ_DEFAULT_LANG;
+    }
+
+    function currentUiLang() {
+        try {
+            const api = hubApi();
+            if (api && typeof api.getLang === 'function') return normUiLang(api.getLang());
+        } catch { /* ignore */ }
+        try {
+            const saved = win.localStorage && win.localStorage.getItem(AQ_LANG_KEY);
+            if (saved) return normUiLang(saved);
+        } catch { /* ignore */ }
+        return AQ_DEFAULT_LANG;
+    }
+
+    function trKey(key, vars, lang) {
+        const code = normUiLang(lang || currentUiLang());
+        const table = AQ_I18N[code] || AQ_I18N[AQ_DEFAULT_LANG];
+        let out = table[key];
+        if (out == null) out = AQ_I18N[AQ_DEFAULT_LANG][key];
+        if (out == null) out = String(key);
+        if (vars) {
+            for (const name of Object.keys(vars)) {
+                out = out.split('{' + name + '}').join(String(vars[name] == null ? '' : vars[name]));
+            }
+        }
+        return out;
+    }
+
+    function notifyHub() {
+        try {
+            const api = hubApi();
+            if (api && typeof api.tick === 'function') api.tick();
+        } catch { /* ignore */ }
+    }
+
+    function setUiLang(lang) {
+        const code = normUiLang(lang);
+        try {
+            const api = hubApi();
+            if (api && typeof api.setLang === 'function' && normUiLang(api.getLang()) !== code) api.setLang(code);
+        } catch { /* ignore */ }
+        try { win.localStorage && win.localStorage.setItem(AQ_LANG_KEY, code); } catch { /* ignore */ }
+        syncMenuCaption();
+        updatePanel();
+        notifyHub();
+        return code;
+    }
+
+    // Хаб может появиться позже модуля, поэтому подписку пробуем и на старте,
+    // и после монтирования панели. onLang() живёт в верхнем окне и работает
+    // даже когда модуль запущен в игровом iframe.
+    let hubLangUnsub = null;
+    function bindHubLang() {
+        if (hubLangUnsub) return;
+        try {
+            const api = hubApi();
+            if (api && typeof api.onLang === 'function') {
+                hubLangUnsub = api.onLang(() => { syncMenuCaption(); updatePanel(); });
+            }
+        } catch { /* ignore */ }
+    }
+
+    // Настраиваемые задержки (мс). В панели показываются в секундах. min/max
+    // не дают выставить «0» и устроить спам пакетами; def — значение по
+    // умолчанию. Повтор BattleStart сокращён с 5 с до 1 с, чтобы бой не
+    // простаивал, пока сервер не подтвердил старт.
+    const DELAY_SPECS = [
+        { key: 'tickMs', label: 'период цикла', min: 200, max: 5000, def: 700,
+          hint: 'как часто модуль проверяет задания и сцену' },
+        { key: 'actionRetryMs', label: 'повтор приёма/сдачи', min: 1000, max: 600000, def: 8000,
+          hint: 'пауза перед повтором пакета, если задание не ушло из списка' },
+        { key: 'goRetryMs', label: 'повтор «Go!»', min: 1000, max: 600000, def: 8000,
+          hint: 'повторно вести персонажа, если навигация зависла' },
+        { key: 'instantRetryMs', label: 'мгновенный повтор', min: 1000, max: 600000, def: 12000,
+          hint: 'повтор пакета в мгновенном режиме, без ходьбы' },
+        { key: 'instantFailMs', label: 'пауза после отказа', min: 1000, max: 600000, def: 45000,
+          hint: 'пауза после ResultCode != 0, чтобы не спамить сервер' },
+        { key: 'combatRetryMs', label: 'пакеты боя', min: 200, max: 60000, def: 1000,
+          hint: 'как часто повторять Enter_Hurdle / Enter_Town / бой' },
+        { key: 'battleResendMs', label: 'повтор BattleStart', min: 500, max: 300000, def: 1000,
+          hint: 'пауза перед повтором старта боя, если сервер не подтвердил его' },
+        { key: 'layerRetryMs', label: 'следующий слой', min: 300, max: 120000, def: 1800,
+          hint: 'повтор EnterNextLayer, если слой не сменился' },
+        { key: 'stageSettleMs', label: 'ожидание сцены', min: 0, max: 60000, def: 3000,
+          hint: 'дать стадии создать монстров и дверь после входа' },
+        { key: 'hurdleFailMs', label: 'пауза входа', min: 1000, max: 600000, def: 20000,
+          hint: 'пауза после отказа сервера войти в стадию' },
+        { key: 'blindRecoverMs', label: 'слепое восстановление', min: 1000, max: 300000, def: 15000,
+          hint: 'без живого экземпляра сцены пробовать дверь/возврат' },
+        { key: 'stallEscapeMs', label: 'выход из тупика', min: 5000, max: 600000, def: 25000,
+          hint: 'если стадия зависла на экране результата — выйти в город, как кнопка Back → Back to City' },
+    ];
+    const DELAY_BY_KEY = Object.create(null);
+    const DELAY_DEFAULTS = Object.create(null);
+    for (const spec of DELAY_SPECS) {
+        DELAY_BY_KEY[spec.key] = spec;
+        DELAY_DEFAULTS[spec.key] = spec.def;
+    }
+
+    const defaultCfg = {
+        // Плеер-пак грузится на сайте сам, поэтому автоматика по умолчанию выключена:
+        // вкладка «Квесты» показывает задания, а приём/сдача/бой включаются кнопкой.
+        master: false,       // общий выключатель автоматики
+        autoAccept: true,    // принимать доступные задания
+        autoComplete: true,  // сдавать задания, готовые к сдаче
+        autoGo: true,        // вести персонажа к цели текущего задания («Go!»)
+        autoFight: true,     // kill-задания всегда добиваются боем (переключателя нет)
+        instant: true,       // задания всегда закрываются пакетом, без ходьбы к NPC
+        fast: true,          // сразу после входа в стадию просить бой пакетом
+        returnHome: true,    // после пройденной стадии вернуться в город
+        homeTownId: 0,       // 0 — брать Character.TownID (NoviceVillage)
+        spendAmount: 1,      // сколько проходов стадии запускать кнопкой «Потратить стамину»
+        ...DELAY_DEFAULTS,   // tickMs, actionRetryMs, combatRetryMs и т.д.
+    };
+    const cfg = Object.assign({}, defaultCfg, loadJSON(CFG_KEY, {}));
+    // Миграция v1.10.12: повтор BattleStart уменьшен до 1 с. Один раз переносим
+    // сохранённые старые дефолты (5 с и промежуточные 2 с) на новый; вручную
+    // выставленные значения, отличные от них, не трогаем.
+    const CFG_MIGRATIONS_KEY = 'aq_cfg_migrations_v1';
+    const savedMigrations = loadJSON(CFG_MIGRATIONS_KEY, {});
+    const cfgMigrations = savedMigrations && typeof savedMigrations === 'object' ? savedMigrations : {};
+    if (!cfgMigrations.battleResend1s) {
+        const savedBattleResend = num(cfg.battleResendMs, DELAY_DEFAULTS.battleResendMs);
+        if (savedBattleResend === 5000 || savedBattleResend === 2000) {
+            cfg.battleResendMs = DELAY_DEFAULTS.battleResendMs;
+            saveJSON(CFG_KEY, cfg);
+        }
+        cfgMigrations.battleResend1s = true;
+        cfgMigrations.battleResend2s = true;
+        saveJSON(CFG_MIGRATIONS_KEY, cfgMigrations);
+    }
+    // Панель упрощена: приём, сдача, навигация, бой и возврат в город всегда
+    // включены, задания закрываются пакетом (без ходьбы к NPC). Старые
+    // сохранённые значения (когда для них были переключатели) больше не
+    // должны тихо отключать автоматику.
+    cfg.autoAccept = true;
+    cfg.autoComplete = true;
+    cfg.autoGo = true;
+    cfg.returnHome = true;
+    cfg.autoFight = true;
+    cfg.instant = true;
+
+    // Значения CONST_QUEST (проверены по play.js): STATE_* и ACTIONID_*.
+    const STATE_ACCEPT = 0;
+    const STATE_TASKING = 1;
+    const STATE_TASKBACK = 2;
+    const STATE_ALREADYBACK = 3;
+    const ACTION_ACCEPT = 0;
+    const ACTION_COMPLETE = 1;
+    const QUEST_EVENT_JUST_RUN = 1;      // QuestEventTypeJustRun
+    const QUEST_EVENT_KILL_MONSTER = 2;  // QuestEventTypeKillMonster
+
+    // Рабочие копии cfg.*: их обновляет syncDelayVars() и applyDelay(),
+    // поэтому весь код ниже по-прежнему читает простые переменные.
+    let TICK_MS = 700;              // период основного цикла
+    let ACTION_RETRY_MS = 8000;     // не повторять пакет, пока сервер отвечает
+    let GO_RETRY_MS = 8000;         // повторно звать «Go!», если персонаж завис
+    let INSTANT_RETRY_MS = 12000;   // повтор «мгновенного» пакета без ходьбы
+    let INSTANT_FAIL_MS = 45000;    // пауза после отказа сервера (ResultCode)
+    let COMBAT_RETRY_MS = 1000;     // повтор пакетов боя/входа/возврата без ходьбы
+    let BATTLE_RESEND_MS = 1000;    // повтор BattleStart, если сервер не подтвердил бой
+    let LAYER_RETRY_MS = 1800;      // повтор EnterNextLayer, если слой не сменился
+    let STAGE_SETTLE_MS = 3000;     // даём сцене создать монстров/дверь после входа
+    let HURDLE_FAIL_MS = 20000;     // пауза после отказа входа в стадию (код сервера)
+    let BLIND_RECOVER_MS = 15000;   // без экземпляра сцены пробуем дверь/возврат
+    let STALL_ESCAPE_MS = 25000;    // зависший экран результата → выход в город
+    const ESCAPE_GRACE_MS = 4000;   // пауза после аварийного Enter_Town, ждём смену сцены
+    const NOVITAL_BACKOFF_MS = 30000; // после отказа 86 не долбим сервер чаще, чем раз в 30 с
+    const FIGHT_GUARD_MS = 45000;    // после SC_FightOk не шлём BattleStart, пока бой не разрешён
+    const FAST_ENTRY_GUARD_MS = 3000; // после быстрого входа не дублируем BattleStart, пока грузится сцена
+    const SPEND_REQUIRED_GROUPS = 3; // «Потратить стамину»: на входе должно быть ровно 3 группы
+    const NO_SCENE_BACKOFF_MS = 60000; // не входим в ту же стадию без живой сцены минуту
+    const SPEND_TICK_MS = 300;       // ускоренный цикл на время серии «Потратить стамину»
+    const SPEND_COMBAT_MS = 400;     // ускоренный шаг цепочки город → карта → вход в серии
+    const FAST_TICK_DELAY_MS = 0;    // событийный добег: тик сразу после пакета боя
+    const LOOP_SLICE_MS = 150;       // период таймера цикла (защита от «двойного тика»)
+
+    // Приводит сохранённые значения к допустимым и переносит их в переменные.
+    // Вызывается при старте и после каждого изменения в панели.
+    function syncDelayVars() {
+        for (const spec of DELAY_SPECS) {
+            const raw = num(cfg[spec.key], spec.def);
+            cfg[spec.key] = Math.round(Math.min(spec.max, Math.max(spec.min, raw)));
+        }
+        TICK_MS = cfg.tickMs;
+        ACTION_RETRY_MS = cfg.actionRetryMs;
+        GO_RETRY_MS = cfg.goRetryMs;
+        INSTANT_RETRY_MS = cfg.instantRetryMs;
+        INSTANT_FAIL_MS = cfg.instantFailMs;
+        COMBAT_RETRY_MS = cfg.combatRetryMs;
+        BATTLE_RESEND_MS = cfg.battleResendMs;
+        LAYER_RETRY_MS = cfg.layerRetryMs;
+        STAGE_SETTLE_MS = cfg.stageSettleMs;
+        HURDLE_FAIL_MS = cfg.hurdleFailMs;
+        BLIND_RECOVER_MS = cfg.blindRecoverMs;
+        STALL_ESCAPE_MS = cfg.stallEscapeMs;
+        return cfg;
+    }
+    syncDelayVars();
+
+    // Ускорение только на время ручной серии: обычный режим остаётся с
+    // задержками из панели, а серия идёт быстрее без изменения настроек.
+    function tickPeriodMs() {
+        return state.spend.active ? Math.min(TICK_MS, SPEND_TICK_MS) : TICK_MS;
+    }
+    function combatPeriodMs() {
+        return state.spend.active ? Math.min(COMBAT_RETRY_MS, SPEND_COMBAT_MS) : COMBAT_RETRY_MS;
+    }
+
+    const state = {
+        proc: null,
+        mainScene: null,
+        battleScene: null,
+        lobby: null,
+        world: null,
+        enterErr: null,       // { code, at, mission } — последний отказ CS_Enter_Hurdle
+        enterTry: null,       // { city, mission, clamped, at } — последняя попытка входа
+        available: [],
+        current: [],
+        availableCount: 0,
+        currentCount: 0,
+        hasData: false,
+        charLevel: 0,         // уровень главного героя для подсветки доступных заданий
+        pending: new Map(),   // ключ "a:<id>" / "c:<id>" -> { at, stage, fail, tries }
+        combat: new Map(),    // id kill-задания -> { at, tries } (боевая навигация)
+        goId: 0,
+        goAt: 0,
+        status: 'ожидание',
+        reason: '',
+        // Ключи для перевода на экране: state.status/reason остаются русскими
+        // для журнала и тестов, а панель берёт statusKey/reasonKey.
+        statusKey: 'status.idle',
+        statusVars: null,
+        reasonKey: '',
+        reasonVars: null,
+        lastStatusKey: '',
+        lastResult: null,     // последний ответ сервера: { id, action, code, at }
+        skipSynced: false,    // авто-скип боя уже включён в живом модуле
+        skipPersisted: false, // авто-скип уже записан в localStorage Battle Skip
+        clearedAt: 0,         // время SC_StarInfo: стадия пройдена, нужен возврат в город
+        clearedCooldownUntil: 0, // не повторять «стадия пройдена» сразу после города
+        lastStar: null,       // { city, mission, star, at } — последний SC_StarInfo: какая миссия зачищена
+        returnAt: 0,          // время последнего CS_LOBBY_Enter_Town (обычно или аварийно)
+        escapeAt: 0,          // время последнего аварийного «Back → Back to City»
+        spendExitAt: 0,       // серия стамины прервана: держим выход в город до смены сцены
+        spendExitNext: 0,     // время следующей попытки Enter_Town для этого выхода
+        battleIdleSince: 0,   // стоим в бою без активного боя: кандидат на выход
+        noVitality: null,     // { at, code, total } — сервер отказал в бою из-за нехватки выносливости
+        vitLast: null,        // { total, main, buff, max, at } — предыдущее значение выносливости
+        fightAt: 0,           // время последнего подтверждённого SC_FightOk (бой реально начался)
+        fightGroups: -1,      // сколько групп было в слое в момент SC_FightOk
+        pendingBattle: null,  // { mission, at, groups } — BattleStart сразу после входа в стадию
+        battleHandle: null,   // живой TBattleHandle: окно итога боя (нужно для Confirm)
+        battleResult: null,   // { at, confirmed } — последний серверный результат боя
+        defeat: null,         // { handle, at } — проигранный бой уже обработан
+        noScene: null,        // { at, mission } — вышли из стадии, не поймав живую боевую сцену
+        // Окно награды (три карточки): какой выбор уже сделан и какая карточка
+        // оказалась лучшей в прошлый раз (в серии стадия повторяется).
+        reward: {
+            win: null,        // живое окно TPassNodalWindow
+            status: -1,       // последний увиденный FStatus
+            mission: 0,       // FPassNodalId окна
+            at: 0,            // когда увидели новое окно (Status_CanGet)
+            queryAt: 0,       // когда попросили показать содержимое карточек
+            revealAt: 0,      // когда сервер раскрыл карточки (QueryChestRet)
+            pickAt: 0,        // когда отправили выбор карточки
+            index: -1,        // выбранная карточка (0..2)
+            base: '',         // подпись FRewards в момент открытия окна
+            reported: false,  // награда уже записана в журнал
+            lookFails: 0,     // просмотр не раскрыл карточки (сервер не умеет/молчит)
+            lookBlocked: false, // после двух неудач просмотр в этой сессии не просим
+            lesson: null,     // { mission, index, at } — лучшая карточка прошлого прохода
+        },
+        // Ручная серия «Потратить стамину»: N проходов одной последней
+        // доступной стадии. Пока active, авто-квесты не трогают сцену.
+        spend: {
+            active: false,
+            total: 0,          // сколько проходов запрошено
+            done: 0,           // сколько стадий уже засчитано сервером
+            city: 0,           // город стадии (BlockPoint.Campaign)
+            mission: 0,        // зафиксированная миссия на всю серию
+            at: 0,             // троттлинг текущего шага цепочки
+            enterAt: 0,        // время последнего CS_Enter_Hurdle
+            battleAt: 0,       // время последнего CS_BattleStart
+            groups: -1,        // групп монстров в слое
+            groupsAt: 0,       // когда впервые увидели текущую картину слоя
+            entryChecked: false, // проверено обязательное условие «Monsters Left = 3» на входе
+            entrySeenAt: 0,    // когда впервые увидели боевую сцену после входа
+            fought: false,     // в этом заходе уже был бой (BattleStart ушёл)
+            layerFails: 0,     // подряд отказов «следующий слой» (слоёв больше нет)
+            layerSince: 0,     // когда слой опустел и ждём дверь/следующий слой
+            counted: false,    // проход уже посчитан в этом заходе
+            endedAt: 0,        // когда серия/проход завершились (окно боя ещё могут закрыть)
+            startedAt: 0,
+            worldAt: 0,        // время запроса Enter_WorldMap: цикл уже начат
+            errCode: 0,        // последний код отказа входа
+            errTries: 0,       // сколько раз подряд он повторился
+            resultKey: '',     // i18n-ключ итога для панели
+            resultVars: null,
+        },
+        log: [],                   // [{ at, time, text, level, count }] — журнал панели
+        logIndex: new Map(),       // ключ "level|text" -> запись (дедупликация)
+        stats: {                   // счётчики для панели и диагностики
+            accepted: 0, completed: 0, rejected: 0,
+            battles: 0, layers: 0, stages: 0, returns: 0, escapes: 0,
+        },
+    };
+
+    // Единая точка журналирования. Одинаковые строки в пределах
+    // LOG_DEDUP_MS не засоряют панель: у существующей строки растёт счётчик
+    // «×N», а в консоль повтор уходит только каждый пятый раз.
+    function addLog(line, level) {
+        const text = String(line == null ? '' : line);
+        const lvl = LOG_LEVELS[level] ? level : 'info';
+        const now = Date.now();
+        const key = lvl + '|' + text;
+        let entry = state.logIndex.get(key);
+        if (entry && now - entry.at < LOG_DEDUP_MS) {
+            entry.count = (entry.count || 1) + 1;
+            entry.at = now;
+        } else {
+            entry = { at: now, time: stamp(), text, level: lvl, count: 1 };
+            state.log.push(entry);
+            state.logIndex.set(key, entry);
+            if (state.log.length > LOG_LIMIT) {
+                const removed = state.log.splice(0, state.log.length - LOG_LIMIT);
+                for (const old of removed) {
+                    const oldKey = old.level + '|' + old.text;
+                    if (state.logIndex.get(oldKey) === old) state.logIndex.delete(oldKey);
+                }
+            }
+        }
+        try {
+            if (entry.count === 1) log(text);
+            else if (entry.count % 5 === 0) log(text + ' (×' + entry.count + ')');
+        } catch { /* ignore */ }
+    }
+
+    // Подробная диагностика. В отличие от addLog эта запись пишется только
+    // когда значение изменилось, либо раз в minMs — «пульс» для неизменных
+    // полей. Так журнал остаётся мега-подробным, но не тонет в повторах.
+    const detailSeen = new Map();
+    function detail(key, text, level, minMs) {
+        const now = Date.now();
+        const prev = detailSeen.get(key);
+        const same = !!(prev && prev.text === text);
+        const gap = num(minMs, 0);
+        if (same && (gap <= 0 || now - prev.at < gap)) return false;
+        detailSeen.set(key, { text, at: now });
+        addLog(text, level || 'info');
+        return true;
+    }
+
+    // Текст журнала для копирования/экспорта (без HTML).
+    function logText() {
+        return state.log.map((e) => e.time + ' ' + e.text + (e.count > 1 ? ' ×' + e.count : '')).join('\n');
+    }
+
+    // Сброс журнала: счётчики, дедупликация и сами строки.
+    function clearLog() {
+        state.log.length = 0;
+        state.logIndex.clear();
+        detailSeen.clear();
+        addLog('журнал очищен');
+    }
+
+    function copyLog() {
+        const text = logText();
+        try {
+            if (win.navigator && win.navigator.clipboard && win.navigator.clipboard.writeText) {
+                win.navigator.clipboard.writeText(text);
+                return true;
+            }
+        } catch { /* ignore */ }
+        try {
+            const doc = (panelHost() || {}).doc || document;
+            const ta = doc.createElement('textarea');
+            ta.value = text;
+            ta.style.position = 'fixed';
+            ta.style.left = '-9999px';
+            (doc.body || doc.documentElement).appendChild(ta);
+            ta.select();
+            ta.remove();
+            return true;
+        } catch { return false; }
+    }
+
+    function setStatus(text, reason, meta) {
+        state.status = text;
+        state.reason = reason || '';
+        const m = meta || {};
+        state.statusKey = m.statusKey || '';
+        state.statusVars = m.statusVars || null;
+        state.reasonKey = m.reasonKey || '';
+        state.reasonVars = m.reasonVars || null;
+        state.lastStatusKey = text + '|' + state.reason;
+    }
+
+    function escHtml(value) {
+        return String(value == null ? '' : value)
+            .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+    }
+
+    // Общий ON/OFF всей автоматики. Выключение сбрасывает таймеры боя/пакетов,
+    // чтобы после повторного включения модуль не ждал старых пауз.
+    // Ручные кнопки панели продолжают работать.
+    function applyMaster(on, source) {
+        const next = !!on;
+        const changed = !!cfg.master !== next;
+        // Выключение автоматики останавливает и ручную серию «Потратить
+        // стамину»: иначе мастер выглядел бы выключенным, а бои шли бы дальше.
+        if (!next && state.spend.active) stopSpend();
+        cfg.master = next;
+        saveJSON(CFG_KEY, cfg);
+        if (!next) {
+            state.combat.clear();
+            state.pending.clear();
+            state.clearedAt = 0;
+            state.returnAt = 0;
+            state.pendingBattle = null;
+            state.fightAt = 0;
+        } else {
+            state.pending.clear();
+        }
+        if (changed) {
+            addLog('автоматика ' + (next ? 'ВКЛ' : 'ВЫКЛ') + (source ? ' (' + source + ')' : ''),
+                next ? 'ok' : 'warn');
+        }
+        if (!next) {
+            setStatus('пауза', 'авто выключено', {
+                statusKey: 'status.paused', reasonKey: 'reason.autoOff',
+            });
+        }
+        updatePanel();
+        syncMenuCaption();
+        notifyHub();
+        return next;
+    }
+
+    function toggleMaster(source) {
+        return applyMaster(!cfg.master, source || 'кнопка');
+    }
+
+    // ---------------------------------------------------------------- задержки
+    // Без lang — русский вариант: так fmtSeconds остаётся прежним для
+    // журналов и диагностики. Панель передаёт язык явно.
+    function fmtSeconds(ms, lang) {
+        const s = num(ms) / 1000;
+        const digits = s >= 10 ? Math.round(s * 10) / 10 : Math.round(s * 100) / 100;
+        return digits + ' ' + trKey('unit.seconds', null, lang || 'ru');
+    }
+
+    // Меняет одну задержку, сохраняет cfg и сразу применяет её к рабочим
+    // переменным. Период цикла дополнительно перезапускает таймер.
+    function applyDelay(key, ms, source) {
+        const spec = DELAY_BY_KEY[key];
+        if (!spec) return false;
+        const prev = num(cfg[key], spec.def);
+        cfg[key] = Math.round(Math.min(spec.max, Math.max(spec.min, num(ms, spec.def))));
+        saveJSON(CFG_KEY, cfg);
+        syncDelayVars();
+        if (key === 'tickMs') restartLoop();
+        if (cfg[key] !== prev) {
+            addLog('задержка «' + spec.label + '»: ' + fmtSeconds(prev) + ' → ' +
+                fmtSeconds(cfg[key]) + (source ? ' (' + source + ')' : ''), 'action');
+        }
+        updatePanel();
+        notifyHub();
+        return cfg[key];
+    }
+
+    function plain(value) {
+        return String(value == null ? '' : value)
+            .replace(/<[^>]*>/g, ' ')
+            .replace(/&nbsp;/gi, ' ')
+            .replace(/\s+/g, ' ')
+            .trim();
+    }
+
+    // ------------------------------------------------------------------ поиск игры
+    let gameKeyCache = null;
+    let gameObjCache = null;
+
+    function dataProp(obj, key) {
+        try {
+            const d = Object.getOwnPropertyDescriptor(obj, key);
+            return d && Object.prototype.hasOwnProperty.call(d, 'value') ? d.value : undefined;
+        } catch { return undefined; }
+    }
+
+    function looksLikeGame(obj) {
+        try {
+            if (!obj || (typeof obj !== 'object' && typeof obj !== 'function')) return false;
+            return !!dataProp(obj, 'SLogicsCore') && !!dataProp(obj, 'SNetworkCore');
+        } catch { return false; }
+    }
+
+    function gameFromWindow(w) {
+        try {
+            if (looksLikeGame(w.__NW_GAME__)) return w.__NW_GAME__;
+            if (looksLikeGame(w.i)) return w.i;
+        } catch { /* cross-origin */ }
+        return null;
+    }
+
+    function getGameDeep() {
+        const seen = new Set();
+        const scan = (w, depth) => {
+            if (!w || depth > 6 || seen.has(w)) return null;
+            seen.add(w);
+            const direct = gameFromWindow(w);
+            if (direct) return direct;
+            try {
+                const frames = w.frames;
+                for (let n = 0; n < frames.length; n++) {
+                    const found = scan(frames[n], depth + 1);
+                    if (found) return found;
+                }
+            } catch { /* cross-origin */ }
+            return null;
+        };
+        try { return scan(win.top || win, 0); } catch { return null; }
+    }
+
+    // Namespace игры именно в этом окне, без обхода frames. Нужен, чтобы
+    // автоматика крутилась только в игровом iframe, а не ещё и в родителе.
+    function localGame() {
+        const known = ['i', 'game', '__game', 'Game', 'app', '__nwGame', '__NW_GAME__'];
+        for (let n = 0; n < known.length; n++) {
+            try {
+                const value = win[known[n]];
+                if (looksLikeGame(value)) return value;
+            } catch { /* ignore */ }
+        }
+        return null;
+    }
+
+    function getGame() {
+        if (looksLikeGame(gameObjCache)) return gameObjCache;
+        const known = ['i', 'game', '__game', 'Game', 'app', '__nwGame', '__NW_GAME__'];
+        for (let n = 0; n < known.length; n++) {
+            try {
+                const value = win[known[n]];
+                if (looksLikeGame(value)) {
+                    gameKeyCache = known[n];
+                    gameObjCache = value;
+                    return value;
+                }
+            } catch { /* ignore */ }
+        }
+        const deep = getGameDeep();
+        if (deep) {
+            gameObjCache = deep;
+            return deep;
+        }
+        return null;
+    }
+
+    function characterOf(g) {
+        try { return (g && g.SLogicsCore && g.SLogicsCore.Character) || null; } catch { return null; }
+    }
+
+    // Уровень главного героя. В клиенте это Character.GetMainLevel() →
+    // Heros.GetHeroByIndex(0).Level. В тестовых макетах метода/списка может не
+    // быть — тогда 0 означает «уровень неизвестен», и уровень заданий не
+    // блокирует приём (иначе автоматика встала бы на пустом месте).
+    function charLevelOf(g, ch) {
+        const c = ch || characterOf(g);
+        if (!c) return 0;
+        try {
+            if (typeof c.GetMainLevel === 'function') {
+                const value = num(c.GetMainLevel());
+                if (value > 0) return value;
+            }
+        } catch { /* ignore */ }
+        try {
+            const hero = c.MainHero;
+            const value = num(hero && hero.Level);
+            if (value > 0) return value;
+        } catch { /* ignore */ }
+        try {
+            const list = c.Heros;
+            const n = listCount(list);
+            let fallback = 0;
+            for (let i = 0; i < n; i++) {
+                const hero = listAt(list, i);
+                if (!hero) continue;
+                const value = num(hero.Level);
+                if (value <= 0) continue;
+                if (hero.IsMain || num(hero.FightPosition) === 1) return value;
+                if (!fallback) fallback = value;
+            }
+            if (fallback > 0) return fallback;
+        } catch { /* ignore */ }
+        return 0;
+    }
+
+    // Уровень задания выше уровня персонажа: клиент в этом случае пишет
+    // «Cannot receive» и не даёт принять задание (GetTaskLable в play.js).
+    function levelBlocked(snap, charLevel) {
+        return !!(snap && snap.level > 0 && charLevel > 0 && snap.level > charLevel);
+    }
+
+    // Сколько боёв осталось до сдачи kill-задания. Один бой тратит ровно
+    // 1 выносливость, поэтому это же число — ожидаемый расход.
+    function killRemaining(snap) {
+        if (!snap || !(snap.killTime > 0)) return 0;
+        return Math.max(0, snap.killTime - snap.killDone);
+    }
+
+    // ------------------------------------------------------------------ патчи клиента
+    let evalScheduled = false;
+
+    function scheduleEvaluate() {
+        if (evalScheduled) return;
+        evalScheduled = true;
+        const run = () => {
+            evalScheduled = false;
+            try {
+                const g = getGame();
+                if (g) evaluateTick(g);
+            } catch (err) { log('scheduled evaluate', err); }
+        };
+        try {
+            if (typeof setTimeout === 'function') setTimeout(run, 0);
+            else run();
+        } catch { evalScheduled = false; }
+    }
+
+    function wrapMethod(proto, name, after) {
+        if (!proto) return false;
+        let orig;
+        try { orig = proto[name]; } catch { return false; }
+        if (typeof orig !== 'function' || orig.__aqWrapped) return false;
+        const wrapped = function () {
+            let out;
+            try {
+                out = orig.apply(this, arguments);
+            } finally {
+                try { after.apply(this, arguments); } catch (err) { log('patch ' + name, err); }
+            }
+            return out;
+        };
+        wrapped.__aqWrapped = true;
+        try {
+            proto[name] = wrapped;
+            return true;
+        } catch { return false; }
+    }
+
+    function looksLikeQuestProcessor(proc) {
+        try {
+            return !!(proc && (
+                proc.FMainQuestsCanAccept ||
+                proc.FMainQuestsAlreadyAccept ||
+                typeof proc.PerformPacket_CS_UserTaskReq === 'function'
+            ));
+        } catch { return false; }
+    }
+
+    function onQuestProcessor(proc) {
+        if (!looksLikeQuestProcessor(proc)) return;
+        patchProcessor(proc);
+        if (state.proc !== proc) {
+            state.proc = proc;
+            addLog('трекер заданий найден', 'ok');
+        }
+    }
+
+    // Живой экземпляр боевой сцены. Патчим `SC_StarInfo` ещё и на экземпляре:
+    // подмена класса загрузчиком (см. installGameCapture) делает прототипную
+    // ловушку ненадёжной, а именно по этому пакету понятно, что стадия пройдена.
+    // Заодно читаем код ответа сервера на CS_BattleStart (SC_FightOk): по нему
+    // видно, почему бой не начался (нет выносливости, монстр уже мёртв и т.п.).
+    function readResultCode(packet) {
+        try {
+            const data = packet && packet.Data;
+            if (!data || typeof data.readUnsignedInt !== 'function') return -1;
+            const pos = data.position;
+            const code = num(data.readUnsignedInt(), -1);
+            if (typeof pos === 'number') data.position = pos;
+            return code;
+        } catch { return -1; }
+    }
+
+    // Полезная нагрузка SC_StarInfo (PACKETID_SC_LOBBY_Hurdle_Assessment):
+    //   code(u32), city(u32), mission(u32), star(u8)
+    // — ровно то, что читает TProcessorBattleScene.PacketPerform_SC_StarInfo.
+    // По `mission` видно, какую именно миссию сервер засчитал: это позволяет
+    // сверить стадию с текущим заданием, а не действовать вслепую.
+    function readStarInfo(packet) {
+        try {
+            const data = packet && packet.Data;
+            if (!data || typeof data.readUnsignedInt !== 'function') return null;
+            const pos = data.position;
+            const code = num(data.readUnsignedInt(), -1);
+            const city = num(data.readUnsignedInt());
+            const mission = num(data.readUnsignedInt());
+            let star = 0;
+            try { star = num(data.readUnsignedByte()); } catch { star = 0; }
+            if (typeof pos === 'number') data.position = pos;
+            return { code, city, mission, star };
+        } catch { return null; }
+    }
+
+    // Текст ошибки сервера по коду из клиентской базы ErrorCode: в журнале
+    // видно «Not enough Orders» вместо безликого «код 86». Коды приходят в
+    // SC_FightOk / SC_StarInfo / SC_MoveToNextLayerRet и раньше терялись.
+    const errorTextCache = new Map();
+    function errorTextOf(g, code) {
+        const id = num(code, 0);
+        if (id <= 0) return '';
+        if (errorTextCache.has(id)) return errorTextCache.get(id);
+        let text = '';
+        try {
+            const R = g && g.SResourcesCore && g.SResourcesCore.ResourceBin;
+            const D = g && g.CONST_DATEBASEVO;
+            if (R && D && D.RESOURCEID_ErrorCode != null) {
+                const row = R.GetDatebase(D.RESOURCEID_ErrorCode, id);
+                if (row && row.Desc != null) text = String(row.Desc);
+            }
+        } catch { /* ignore */ }
+        errorTextCache.set(id, text);
+        return text;
+    }
+
+    // Выносливость («Vitality», в клиенте CreditMilitaryOrders). Каждый бой
+    // стадии стоит 1, восстанавливается 1 за 30 минут (текст клиента). При 0
+    // клиент не пускает в стадию («Not enough Power»), а сервер отвечает на
+    // CS_BattleStart кодом 86 «Not enough Orders». Раньше модуль этого не
+    // замечал: входил в стадию, не мог начать бой и бесконечно повторял цикл.
+    function vitalityOf(g) {
+        try {
+            const ch = g.SLogicsCore.Character;
+            const rawMain = ch.CreditMilitaryOrders;
+            const rawBuff = ch.CreditMilitaryOrdersBuff;
+            // Поля нет вовсе (например, в тестовом макете) — не блокируем бой.
+            if (rawMain == null && rawBuff == null) return null;
+            const main = num(rawMain);
+            const buff = num(rawBuff);
+            return { main, buff, total: main + buff, max: num(ch.XingDongLiMaxValue) };
+        } catch { return null; }
+    }
+    function vitalityText(v) {
+        if (!v) return '?';
+        return v.total + '/' + (v.max || '?') +
+            (v.buff > 0 ? ' (запас ' + v.buff + ')' : '');
+    }
+
+    // Отдельная строка на каждое уменьшение выносливости. 1 бой = 1 единица:
+    // по журналу видно «12 → 11 (−1)», поэтому расход можно сверить с
+    // прогрессом kill-задания (0/10 = 10 боёв = 10 единиц).
+    function trackVitality(v) {
+        if (!v) return;
+        const prev = state.vitLast;
+        // max > 0 с обеих сторон: иначе это ещё не загруженные данные
+        // персонажа (0), а не реальный расход выносливости.
+        if (prev && prev.total > v.total && prev.max > 0 && v.max > 0) {
+            addLog('[energy] выносливость ' + prev.total + ' → ' + v.total +
+                ' (−' + (prev.total - v.total) + '), макс ' + (v.max || '?'), 'info');
+        }
+        state.vitLast = { total: v.total, main: v.main, buff: v.buff, max: v.max, at: Date.now() };
+    }
+
+    // Один и тот же пакет может прийти дважды: через патч прототипа
+    // `PacketPerform_SC_*` (если боевая сцена создана после патча) и через
+    // диспетчер `PacketPerform`. Оба обработчика видят один объект пакета, так
+    // что повторные вызовы в пределах 100 мс схлопываем.
+    const noteSeen = new Map();
+    function claimNote(key, packet) {
+        const now = Date.now();
+        const prev = noteSeen.get(key);
+        if (prev && prev.packet === packet && now - prev.at < 100) return false;
+        noteSeen.set(key, { packet, at: now });
+        return true;
+    }
+
+    function noteStarInfo(proc, packet) {
+        if (!claimNote('star', packet)) return;
+        const info = readStarInfo(packet);
+        const code = info ? info.code : readResultCode(packet);
+        if (code > 0) {
+            const g = getGame();
+            const text = errorTextOf(g, code);
+            detail('star-err:' + code, 'SC_StarInfo с ошибкой: код ' + code +
+                (text ? ' «' + text + '»' : '') + ' — стадия не засчитана', 'warn', 5000);
+            return;
+        }
+        const g = getGame();
+        const mission = num(info && info.mission);
+        state.lastStar = {
+            city: num(info && info.city), mission, star: num(info && info.star), at: Date.now(),
+        };
+        // Сверка с текущей стадией: сервер засчитал `mission`, а входили мы в
+        // `entered`. Расхождение возможно только у предстадии кампании — тогда
+        // это нормально; в остальных случаях пишем предупреждение.
+        const entered = num(state.enterTry && state.enterTry.mission);
+        if (mission > 0) {
+            const star = num(info && info.star);
+            detail('star-mission:' + mission, 'SC_StarInfo: миссия ' + mission +
+                (mission !== entered && entered > 0 ? ' (входили в ' + entered + ')' : '') +
+                ' засчитана' + (star ? ', слой/звезда ' + star : ''), 'info', 4000);
+        }
+        // Повторный Stage cleared, пока персонаж всё ещё в бою: сцена не
+        // отпускает (экран результата/платформа). Выходим в город сразу, а не
+        // действуем вслепую — иначе стадия крутится по кругу и жжёт выносливость.
+        const repeat = !!(state.clearedAt && g && sceneOf(g) === 'battle');
+        onStageCleared(proc, info);
+        if (repeat && g) {
+            detail('star-repeat-' + mission, 'повторный Stage cleared (миссия ' + mission +
+                '): выхожу в город', 'warn', 3000);
+            forceReturnToTown(g, 'повторный Stage cleared');
+        }
+    }
+
+    function noteFightOk(packet, source) {
+        if (!claimNote('fight', packet)) return;
+        const code = readResultCode(packet);
+        const g = getGame();
+        const v = vitalityOf(g);
+        const text = errorTextOf(g, code);
+        if (code > 0) {
+            if (code === 86) {
+                state.noVitality = { at: Date.now(), code, total: v ? v.total : -1 };
+                detail('novital-srv', 'бой не начался: сервер ответил кодом 86 «' +
+                    (text || 'Not enough Orders') + '» — не хватает выносливости (' +
+                    vitalityText(v) + '). Она восстанавливается 1 за 30 минут: ' +
+                    'стадию не трогаю, чтобы не крутить вход/выход.', 'err');
+            } else {
+                detail('fightok-err:' + code, 'сервер не начал бой (' + source + '): код ' +
+                    code + (text ? ' «' + text + '»' : '') + ', выносливость ' + vitalityText(v),
+                    'warn', 8000);
+            }
+        } else {
+            if (state.noVitality) state.noVitality = null;
+            state.fightAt = Date.now();
+            try {
+                state.fightGroups = num(state.battleScene &&
+                    state.battleScene.FGroupMonsterVect &&
+                    state.battleScene.FGroupMonsterVect.length, -1);
+            } catch { state.fightGroups = -1; }
+            trackVitality(v);
+            addLog('[battle] бой подтверждён сервером (' + source + '): ' +
+                'выносливость ' + vitalityText(v) +
+                (code === 0 ? '' : ', код неизвестен'), 'ok');
+        }
+    }
+
+    // Сервер прислал итог боя кампании. Клиент не снимает группу монстров сам:
+    // после победы он показывает окно с Confirm (`FWinWindow.ClickCallBack =
+    // TurnBack`) и ждёт нажатия. Пока окно не закрыто, `TurnBackBattleScene`
+    // не делает `FGroupMonsterVect.shift`, поэтому «Monsters Left» не
+    // уменьшается и следующая волна не начинается. Запоминаем результат —
+    // окно закроет тик автоматики/серии стамины.
+    function onBattleEnded(handle) {
+        if (!handle) return;
+        try { if (!handle.FknowRezult) return; } catch { return; }
+        try { if (handle.FIsReplay) return; } catch { /* ignore */ }
+        let type = -1;
+        try { type = num(handle.FEnterType, -1); } catch { /* ignore */ }
+        // ENTER_TYPE_NODAL = 1, ENTER_TYPE_CAMP = 2 — только кампанийные бои.
+        if (type !== 1 && type !== 2) return;
+        const now = Date.now();
+        const prev = state.battleResult;
+        // OnEndBattle клиент зовёт несколько раз за бой: тот же бой не сбрасываем.
+        if (prev && !prev.confirmed && now - prev.at < 2000) return;
+        state.battleHandle = handle;
+        state.battleResult = { at: now, confirmed: false };
+    }
+
+    // Поражение в кампанийном бою: автоматика и серия стамины сразу
+    // останавливаются. Без этого модуль продолжал считать бой идущим, ждал
+    // FIGHT_GUARD_MS и повторял BattleStart — серия молотила в проигранную
+    // стадию, а панель писала «бой идёт». Окно поражения оставляем игроку:
+    // закрывать его автоматически нельзя.
+    function stopOnDefeat(handle) {
+        if (!handle) return false;
+        let win = true, type = -1, replay = true;
+        try { win = !!handle.FIsWin; } catch { /* ignore */ }
+        if (win) return false;
+        try { type = num(handle.FEnterType, -1); } catch { /* ignore */ }
+        // ENTER_TYPE_NODAL = 1, ENTER_TYPE_CAMP = 2 — только кампанийные бои.
+        if (type !== 1 && type !== 2) return false;
+        try { replay = !!handle.FIsReplay; } catch { /* ignore */ }
+        if (replay) return false;
+        const now = Date.now();
+        const prev = state.defeat;
+        // Дубликат того же пакета/записи: второй раз не логируем и не трогаем
+        // уже выключенную автоматику.
+        if (prev && prev.handle === handle && now - num(prev.at) < 5000) return false;
+        state.defeat = { handle, at: now };
+        if (state.battleResult) state.battleResult.confirmed = true;
+        const was = !!cfg.master || !!state.spend.active;
+        if (!was) return false;
+        addLog('[battle] поражение: авто-квесты остановлены', 'warn');
+        if (state.spend.active) {
+            finishSpend(getGame(), 'spend.defeat', {
+                done: state.spend.done, total: state.spend.total,
+            });
+            // Без «хвоста» серии: после поражения не шлём Enter_Town каждую
+            // секунду — один аварийный выход уже сделан в finishSpend.
+            state.spend.endedAt = 0;
+        }
+        applyMaster(false, 'поражение');
+        setStatus('пауза', 'поражение', {
+            statusKey: 'status.paused', reasonKey: 'reason.defeat',
+        });
+        updatePanel();
+        return true;
+    }
+
+    // Закрыть окно итога боя вместо игрока — ровно то, что делает кнопка
+    // Confirm: TBattleHandle.TurnBack → TurnBackBattleScene → сдвиг группы
+    // монстров. Без этого каждая волна ждала ручного нажатия, а на последней
+    // волне окно могло так и висеть поверх сцены с «Monsters Left: 0»,
+    // блокируя возврат в город.
+    function confirmBattleResult() {
+        const r = state.battleResult;
+        if (!r || r.confirmed) return;
+        // Поражение: окно итога не подтверждаем и не закрываем — решение за
+        // игроком, автоматика уже остановлена.
+        if (state.defeat && num(state.defeat.at) >= num(r.at)) {
+            r.confirmed = true;
+            return;
+        }
+        const now = Date.now();
+        const s = state.spend;
+        // Автоматика/серия стамины идёт — подтверждаем сами. Короткое окно
+        // после завершения серии тоже закрываем: иначе окно последней волны
+        // останется висеть при ручном Stop.
+        const auto = !!cfg.master || !!s.active ||
+            (num(s.endedAt) > 0 && now - num(s.endedAt) < 15000);
+        if (!auto) { r.confirmed = true; return; }
+        const h = state.battleHandle;
+        if (!h) { r.confirmed = true; return; }
+        let scene = '';
+        try { scene = sceneOf(getGame()); } catch { /* ignore */ }
+        if (scene !== 'battle') { r.confirmed = true; return; }
+        if (now - r.at < 300) return;   // даём клиенту показать окно
+        const shown = (w) => !!(w && (w.visible || w.Visible));
+        let ready = false;
+        try {
+            ready = shown(h.FWinWindow) || shown(h.FResultWindow) || shown(h.FLostWindow);
+        } catch { ready = false; }
+        // Окно ещё не показано (идёт анимация боя) — ждём следующего тика.
+        if (!ready) return;
+        r.confirmed = true;
+        // Монстров в слое уже нет: второй TurnBack сдвигал бы пустой вектор
+        // (shift → undefined.SaveRole → ошибка). В этом случае просто прячем
+        // окно, а в город ведёт Enter_Town.
+        let groups = -1;
+        try {
+            const battle = state.battleScene;
+            if (battle && battle.FGroupMonsterVect != null) {
+                groups = num(battle.FGroupMonsterVect.length, -1);
+            }
+        } catch { /* ignore */ }
+        try {
+            detail('confirm-battle', 'бой завершён: окно подтверждено автоматически, ' +
+                'дальше — следующая волна/выход', 'info', 5000);
+            if (groups === 0) {
+                for (const w of [h.FWinWindow, h.FResultWindow, h.FLostWindow]) {
+                    try { if (w) { w.visible = false; w.Visible = false; } } catch { /* ignore */ }
+                }
+            } else {
+                h.TurnBack();
+                // TurnBack сразу сдвигает FGroupMonsterVect, поэтому следующую
+                // волну можно начать немедленно, не дожидаясь тика.
+                requestFastTick();
+            }
+        } catch (err) { log('confirm battle', err); }
+    }
+
+    // ------------------------------------------------------- награда за стадию
+    // После зачистки клиент открывает TPassNodalWindow — три карточки награды;
+    // игрок выбирает одну и затем кликает «в город». Автоматика делает оба
+    // действия сама, иначе серия стамины уходила бы в следующую стадию, не
+    // забрав награду, а окно оставалось бы висеть поверх сцены.
+    //
+    // Содержимое карточек сервер раскрывает только в ответе на выбор
+    // (ReceiveChestRet), поэтому до клика значения видны лишь после запроса
+    // просмотра (LookBoxInfo). Кнопку просмотра клиент рисует только на
+    // FB-стадиях (`btn_lookat.visible = PASSTYPE_FB == FPassType`), но сам
+    // запрос сервер принимает и на обычных кампанийных (Nodal) стадиях: в
+    // живом логе QueryChest → QueryChestRet вернул настоящие награды. Поэтому
+    // просмотр шлём на любой стадии, но только бесплатный (VIP ≥ 3); платный
+    // не шлём никогда. Как только сервер раскрыл карточки (пришёл ответ на
+    // просмотр) или числа сменились, сразу берём лучшую: серия важнее
+    // анимации, пауз на показ нет. Если ответа нет 3 с — берём карточку,
+    // которая в прошлый раз оказалась лучшей для этой же миссии, иначе среднюю.
+    const REWARD_CAN_GET = 1;         // TPassNodalWindow.Status_CanGet
+    const REWARD_CAN_RETURN = 2;      // TPassNodalWindow.Status_CanReturn
+    const REWARD_SETTLE_MS = 250;     // окно дорисовывается после SC_StarInfo
+    const REWARD_LOOK_WAIT_MS = 3000; // ждём ответ на запрос просмотра
+    const REWARD_BUSY_MS = 6000;      // дольше не придерживаем выход из стадии
+    const REWARD_BLIND_INDEX = 1;     // без данных — средняя карточка
+
+    function rewardValuesOf(win, index) {
+        try {
+            const r = win && win.FRewards && win.FRewards[index];
+            if (!r) return null;
+            let items = 0;
+            const ids = r.ItemIDs || [];
+            for (let i = 0; i < ids.length; i++) items += num(ids[i] && ids[i].Count);
+            return { exp: num(r.Exp), money: num(r.Money), items };
+        } catch { return null; }
+    }
+
+    function rewardKnown(win) {
+        for (let i = 0; i < 3; i++) {
+            const v = rewardValuesOf(win, i);
+            if (v && (v.exp > 0 || v.money > 0 || v.items > 0)) return true;
+        }
+        return false;
+    }
+
+    // Подпись трёх карточек. Окно переиспользуется между стадиями и не
+    // очищает FRewards, поэтому «есть числа» ещё не значит «это награды
+    // текущей стадии»: сравниваем с подписью на момент открытия окна.
+    function rewardSignature(win) {
+        const parts = [];
+        for (let i = 0; i < 3; i++) {
+            const v = rewardValuesOf(win, i);
+            parts.push(v ? v.exp + '/' + v.money + '/' + v.items : '-');
+        }
+        return parts.join('|');
+    }
+
+    // Опыт и серебро — основные ценности карточки; предметы оцениваем условно,
+    // чтобы карточка с предметом не проигрывала пустой. Точные числа нужны
+    // только для сравнения трёх вариантов между собой.
+    function rewardScoreOf(v) {
+        if (!v) return 0;
+        return v.exp + v.money + v.items * 10;
+    }
+
+    function bestRewardIndex(win) {
+        let best = REWARD_BLIND_INDEX;
+        let bestScore = 0;
+        for (let i = 0; i < 3; i++) {
+            const score = rewardScoreOf(rewardValuesOf(win, i));
+            if (score > bestScore) { bestScore = score; best = i; }
+        }
+        return best;
+    }
+
+    function blindRewardIndex(mission) {
+        const lesson = state.reward.lesson;
+        const idx = num(lesson && lesson.index, -1);
+        if (lesson && num(lesson.mission) === num(mission) && idx >= 0 && idx <= 2) return idx;
+        return REWARD_BLIND_INDEX;
+    }
+
+    function rewardWindowOf() {
+        for (const proc of [state.battleScene, state.world]) {
+            try {
+                const w = proc && proc.FPassNodalWindow;
+                if (w && num(w.FStatus, -1) >= 0) return w;
+            } catch { /* ignore */ }
+        }
+        return null;
+    }
+
+    function vipFreeLook(g) {
+        try {
+            const ch = characterOf(g);
+            return !!(ch && ch.VipData && ch.VipData.FreeLook);
+        } catch { return false; }
+    }
+
+    // Просмотр бесплатный при VIP ≥ 3 (`FVipData.FreeLook`) — платный запрос
+    // (10 золота) не отправляем никогда. Раньше здесь стоял ещё и запрет по
+    // типу стадии (только FB), потому что клиент прячет кнопку просмотра на
+    // Nodal; но сервер принимает тот же запрос и на Nodal, поэтому шлём его
+    // везде, где он бесплатный.
+    function lookChestAllowed(g) {
+        try {
+            if (state.reward.lookBlocked) return false;
+            return vipFreeLook(g);
+        } catch { return false; }
+    }
+
+    function sendLookChest(g, win) {
+        try {
+            const world = !!(win && win.FIsInWorldMap);
+            return sendPacketNoPayload(g, world
+                ? 'PACKETID_CS_LOBBY_WorldMap_QueryChest'
+                : 'PACKETID_CS_LOBBY_Hurdle_QueryChest');
+        } catch (err) { log('look chest', err); return false; }
+    }
+
+    // Выбор карточки — ровно то, что делает клик по «mc_box_N»: тот же пакет
+    // CS_LOBBY_Hurdle_ReceiveChest с индексом. Клиент сразу переводит окно в
+    // CanReturn, поэтому повторно выбор не отправится.
+    function pickRewardCard(win, index, why) {
+        const idx = Math.max(0, Math.min(2, Math.round(num(index, REWARD_BLIND_INDEX))));
+        try {
+            win.OnGetReward({ currentTarget: { name: 'mc_box_' + idx } });
+            detail('reward-pick:' + num(win.FPassNodalId),
+                '[reward] карточка ' + (idx + 1) + ' из 3: ' + why, 'action', 1500);
+            return idx;
+        } catch (err) { log('pick reward', err); return -1; }
+    }
+
+    function hideRewardWindow(win) {
+        try { win.visible = false; } catch { /* ignore */ }
+        try { win.Visible = false; } catch { /* ignore */ }
+    }
+
+    // Ответ на выбор содержит все три карточки: по нему видно, была ли взята
+    // лучшая, и запоминается подсказка для следующего прохода этой миссии.
+    function reportReward(win, index) {
+        const parts = [];
+        let best = -1;
+        let bestScore = 0;
+        for (let i = 0; i < 3; i++) {
+            const v = rewardValuesOf(win, i);
+            if (!v) continue;
+            const score = rewardScoreOf(v);
+            if (score > bestScore) { bestScore = score; best = i; }
+            parts.push((i + 1) + ': опыт ' + v.exp + ', серебро ' + v.money +
+                (v.items ? ', предметы ' + v.items : '') + (i === index ? ' ←взята' : ''));
+        }
+        if (!parts.length || bestScore <= 0) return -1;
+        addLog('[reward] карточки: ' + parts.join(' · ') +
+            (best >= 0 && best !== index ? ' (лучшей была ' + (best + 1) + ')' :
+                (best >= 0 ? ' (взята лучшая)' : '')), 'ok');
+        return best;
+    }
+
+    // Выход из стадии придерживается только до выбора карточки: Enter_Town
+    // раньше ReceiveChest сервер обработал бы как «стадия уже оставлена».
+    // Как только выбор отправлен, ждать нечего — уходим сразу, пауз нет.
+    function rewardBusy(now) {
+        const r = state.reward;
+        const w = r.win;
+        if (!w) return false;
+        if (num(r.pickAt) > 0) return false;
+        if (num(w.FStatus, -1) !== REWARD_CAN_GET) return false;
+        const at = num(r.at);
+        return !(at > 0 && now - at > REWARD_BUSY_MS);
+    }
+
+    // Сервер ответил на бесплатный просмотр (QueryChestRet) — карточки текущей
+    // стадии раскрыты. Отмечаем это, чтобы выбрать лучшую сразу, не дожидаясь
+    // паузы: числа могут совпасть с прошлой стадией, и по одной подписи
+    // «свежесть» не определить.
+    function noteChestReveal(packet) {
+        if (!claimNote('chest-ret', packet)) return;
+        const r = state.reward;
+        if (!r.win) return;
+        r.revealAt = Date.now();
+        detail('reward-reveal:' + num(r.win.FPassNodalId),
+            '[reward] карточки раскрыты сервером', 'info', 1500);
+    }
+
+    function autoPickReward(g) {
+        const now = Date.now();
+        const s = state.spend;
+        const r = state.reward;
+        const auto = !!cfg.master || !!s.active ||
+            (num(s.endedAt) > 0 && now - num(s.endedAt) < 15000);
+        if (!auto) { r.win = null; r.status = -1; return false; }
+        const w = rewardWindowOf();
+        if (!w) { r.win = null; r.status = -1; return false; }
+        if (r.win !== w) {
+            r.win = w; r.status = -1; r.at = 0; r.queryAt = 0; r.revealAt = 0;
+            r.pickAt = 0; r.mission = 0; r.index = -1; r.base = ''; r.reported = false;
+        }
+        const status = num(w.FStatus, -1);
+        const mission = num(w.FPassNodalId);
+        if (status === REWARD_CAN_GET) {
+            // Повторный проход той же миссии тоже сбрасывает окно в CanGet.
+            if (r.status !== REWARD_CAN_GET || mission !== r.mission) {
+                r.status = REWARD_CAN_GET;
+                r.mission = mission;
+                r.at = now;
+                r.queryAt = 0;
+                r.revealAt = 0;
+                r.pickAt = 0;
+                r.index = -1;
+                r.base = rewardSignature(w);
+                r.reported = false;
+            }
+            if (r.pickAt) return true;
+            // Серия стамины: стадия повторяется, поэтому карточку берём сразу
+            // по подсказке прошлого прохода, не ожидая паузы и раскрытия.
+            if (s.active && !r.queryAt) {
+                const lIdx = num(r.lesson && r.lesson.index, -1);
+                if (r.lesson && num(r.lesson.mission) === mission && lIdx >= 0 && lIdx <= 2) {
+                    const idx = pickRewardCard(w, lIdx, 'по подсказке прошлого прохода');
+                    if (idx >= 0) { r.pickAt = now; r.index = idx; }
+                    return true;
+                }
+            }
+            if (now - r.at < REWARD_SETTLE_MS) return true;
+            // «Свежие» награды — это ответ сервера на просмотр (QueryChestRet)
+            // или изменившиеся числа. Одних известных чисел мало: окно не
+            // очищает FRewards между стадиями и может ещё показывать прошлые.
+            const fresh = rewardKnown(w) &&
+                (num(r.revealAt) > num(r.at) || rewardSignature(w) !== r.base);
+            if (fresh) {
+                if (r.queryAt) r.lookFails = 0;   // просмотр работает
+                const idx = pickRewardCard(w, bestRewardIndex(w), 'лучшая из известных наград');
+                if (idx >= 0) { r.pickAt = now; r.index = idx; }
+                return true;
+            }
+            if (r.queryAt) {
+                if (now - r.queryAt < REWARD_LOOK_WAIT_MS) return true;
+                // Ответа нет: сервер не раскрывает карточки (или просмотр не
+                // оплачен). После двух таких попыток больше не просим, чтобы
+                // не показывать игроку ошибку на каждой стадии.
+                r.lookFails = num(r.lookFails) + 1;
+                if (r.lookFails >= 2) r.lookBlocked = true;
+                detail('reward-look-fail:' + mission, '[reward] просмотр карточек не ответил' +
+                    (r.lookBlocked ? ': больше не запрашиваю' : ''), 'warn', 2000);
+                const idx = pickRewardCard(w, blindRewardIndex(mission), 'сервер не раскрыл карточки');
+                if (idx >= 0) { r.pickAt = now; r.index = idx; }
+                return true;
+            }
+            if (lookChestAllowed(g) && sendLookChest(g, w)) {
+                r.queryAt = now;
+                detail('reward-look:' + mission,
+                    '[reward] просмотр карточек: бесплатно (VIP)', 'action', 2000);
+                return true;
+            }
+            const idx = pickRewardCard(w, blindRewardIndex(mission), 'награды неизвестны');
+            if (idx >= 0) { r.pickAt = now; r.index = idx; }
+            return true;
+        }
+        if (status === REWARD_CAN_RETURN) {
+            r.status = REWARD_CAN_RETURN;
+            if (!r.pickAt) return false;   // карточку выбрал сам игрок — не мешаем
+            if (!r.reported) {
+                r.reported = true;
+                const best = reportReward(w, r.index);
+                if (best >= 0 && mission > 0) r.lesson = { mission, index: best, at: now };
+            }
+            // Прячем сразу и каждый тик: клиент может показать окно ещё раз
+            // через ShowPassWindow после подтверждения последней волны.
+            if (w.visible !== false) hideRewardWindow(w);
+            return true;
+        }
+        r.status = status;
+        return false;
+    }
+
+    // Ответ на просьбу открыть следующий слой. Код 301 «Warning, illegal
+    // operation!» приходит, если слой не зачищен (или сервер не ждёт запрос):
+    // раньше это молча повторялось каждые пару секунд.
+    function noteMoveNextLayer(packet, source) {
+        if (!claimNote('layer', packet)) return;
+        const code = readResultCode(packet);
+        const s = state.spend;
+        if (code !== 0) {
+            const text = errorTextOf(getGame(), code);
+            detail('layer-err:' + code, 'следующий слой не открылся (' + source + '): код ' +
+                code + (text ? ' «' + text + '»' : ''), 'warn', 8000);
+            // Серия стамины: отказ на пустом слое значит «слоёв больше нет»
+            // (повторный заход в зачищенную стадию). Второй отказ подряд —
+            // стадия считается пройденной (см. finishSpendPass).
+            if (s.active && s.mission > 0) {
+                s.layerFails = num(s.layerFails) + 1;
+                if (s.layerFails === 2) {
+                    detail('spend-layer-stop', '[spend] сервер не открывает следующий слой: ' +
+                        'стадия окончена, выхожу в город', 'warn', 8000);
+                }
+            }
+        } else if (s.active) {
+            s.layerFails = 0;
+        }
+    }
+
+    // Человекочитаемые имена сетевых пакетов из CONST_NETWORK: в журнале
+    // видно, что именно приходит в боевую сцену, а не безликие числа.
+    const packetNames = new Map();
+    let packetNamesGame = null;
+    function packetLabel(g, id) {
+        try {
+            if (packetNamesGame !== g) {
+                packetNames.clear();
+                packetNamesGame = g;
+                const C = (g && g.CONST_NETWORK) || {};
+                for (const key of Object.keys(C)) {
+                    if (key.indexOf('PACKETID_') !== 0) continue;
+                    const value = num(C[key], NaN);
+                    if (Number.isFinite(value) && !packetNames.has(value)) packetNames.set(value, key);
+                }
+            }
+        } catch { /* ignore */ }
+        return packetNames.get(id) || ('id ' + id);
+    }
+
+    // Все пакеты, которые доходят до боевой сцены (SC_FightOk, SC_StarInfo,
+    // SC_MoveToNextLayerRet и т.д.). Именно диспетчер `PacketPerform` реально
+    // вызывается клиентом: `FPacketRoutines` хранит методы, привязанные к
+    // объекту в конструкторе, поэтому патчи `PacketPerform_SC_*` не срабатывают.
+    function noteBattlePacket(proc, packet) {
+        let id = -1;
+        try { id = num(packet && packet.Identifier, -1); } catch { id = -1; }
+        if (id < 0) return;
+        const g = getGame();
+        const C = (g && g.CONST_NETWORK) || {};
+        const isId = (name) => C[name] != null && id === num(C[name], -2);
+        try {
+            if (isId('PACKETID_SC_LOBBY_Hurdle_FightOk')) noteFightOk(packet, 'диспетчер');
+            else if (isId('PACKETID_SC_LOBBY_Hurdle_Assessment')) noteStarInfo(proc, packet);
+            else if (isId('PACKETID_SC_LOBBY_Hurdle_MoveToNextLayerRet')) noteMoveNextLayer(packet, 'диспетчер');
+        } catch (err) { log('packet note', err); }
+        detail('pkt:' + id, 'пакет боя ' + id + ' (' + packetLabel(g, id) + ')', 'info', 5000);
+        // Новая волна/сцена меняется сразу после пакета — не ждём тик.
+        if (cfg.master || state.spend.active) requestFastTick();
+    }
+
+    // Общий вход диспетчера пакетов процессора. Патч ставится на
+    // `TProcessorGame.prototype.PacketPerform` ДО штатного обработчика:
+    // через него клиент раздаёт пакеты по `FPacketRoutines`. Так `SC_StarInfo`
+    // виден, даже если живой экземпляр боевой сцены не поймали, а ответ на
+    // `CS_Enter_Hurdle` читается до того, как клиент сдвинет поток данных.
+    // Ответ на бесплатный просмотр карточек (QueryChestRet) — общий для боя и
+    // карты мира. Именно по нему видно, что три награды текущей стадии уже
+    // раскрыты.
+    function isChestReveal(C, id) {
+        return (C.PACKETID_SC_LOBBY_Hurdle_QueryChestRet != null &&
+                id === num(C.PACKETID_SC_LOBBY_Hurdle_QueryChestRet)) ||
+               (C.PACKETID_SC_LOBBY_WorldMap_QueryChestRet != null &&
+                id === num(C.PACKETID_SC_LOBBY_WorldMap_QueryChestRet));
+    }
+
+    function onAnyPacket(proc, packet) {
+        try {
+            if (!proc || !packet) return;
+            const g = getGame();
+            const C = (g && g.CONST_NETWORK) || {};
+            const id = num(packet.Identifier, -1);
+            // Отмечаем раскрытие карточек до штатного обработчика: он положит
+            // значения в окно, а следующий тик сразу выберет лучшую.
+            if (id >= 0 && isChestReveal(C, id)) noteChestReveal(packet);
+            if (looksLikeBattleScene(proc)) {
+                state.battleScene = proc;
+                noteBattlePacket(proc, packet);
+                return;
+            }
+            if (id >= 0 && C.PACKETID_SC_Enter_Hurdle != null &&
+                id === num(C.PACKETID_SC_Enter_Hurdle)) {
+                noteEnterHurdle(packet, 'диспетчер');
+            }
+        } catch (err) { log('packet hub', err); }
+    }
+
+    // Ответ на вход в стадию: код != 0 — сервер отказал (например,
+    // «Prerequisite stage not cleared»). Запоминаем его, чтобы не спамить
+    // Enter_Hurdle и не множить текст ошибки на экране.
+    function noteEnterHurdle(packet, source) {
+        if (!claimNote('hurdle', packet)) return;
+        const code = readResultCode(packet);
+        const tryNow = state.enterTry || {};
+        if (code > 0) {
+            const text = errorTextOf(getGame(), code);
+            state.enterErr = { code, at: Date.now(), mission: num(tryNow.mission) };
+            addLog('стадия недоступна (' + source + '): код ' + code +
+                (text ? ' «' + text + '»' : '') + ', пауза', 'warn');
+        } else {
+            state.enterErr = null;
+        }
+        // Сцена после ответа на вход обычно появляется сразу — просим тик.
+        if (cfg.master || state.spend.active) requestFastTick();
+    }
+
+    function onBattleScene(proc) {
+        if (!looksLikeBattleScene(proc)) return;
+        state.battleScene = proc;
+        try {
+            if (!proc.__aqStarPatched && typeof proc.PacketPerform_SC_StarInfo === 'function') {
+                const orig = proc.PacketPerform_SC_StarInfo;
+                proc.PacketPerform_SC_StarInfo = function (packet) {
+                    let out;
+                    try { out = orig.apply(this, arguments); }
+                    finally { try { noteStarInfo(this, packet); } catch (err) { log('star', err); } }
+                    return out;
+                };
+                proc.__aqStarPatched = true;
+            }
+            if (!proc.__aqFightPatched && typeof proc.PacketPerform_SC_FightOk === 'function') {
+                const orig = proc.PacketPerform_SC_FightOk;
+                proc.PacketPerform_SC_FightOk = function (packet) {
+                    let out;
+                    try { out = orig.apply(this, arguments); }
+                    finally { try { noteFightOk(packet, 'экземпляр'); } catch (err) { log('fightok', err); } }
+                    return out;
+                };
+                proc.__aqFightPatched = true;
+            }
+            if (!proc.__aqLayerPatched && typeof proc.PacketPerform_SC_MoveToNextLayerRet === 'function') {
+                const orig = proc.PacketPerform_SC_MoveToNextLayerRet;
+                proc.PacketPerform_SC_MoveToNextLayerRet = function (packet) {
+                    let out;
+                    try { out = orig.apply(this, arguments); }
+                    finally { try { noteMoveNextLayer(packet, 'экземпляр'); } catch (err) { log('layer', err); } }
+                    return out;
+                };
+                proc.__aqLayerPatched = true;
+            }
+            if (!proc.__aqPacketPatched && typeof proc.PacketPerform === 'function') {
+                const orig = proc.PacketPerform;
+                proc.PacketPerform = function (packet) {
+                    try { noteBattlePacket(this, packet); } catch (err) { log('packet scene', err); }
+                    return orig.apply(this, arguments);
+                };
+                proc.__aqPacketPatched = true;
+            }
+        } catch (err) { log('battle instance', err); }
+    }
+
+    // Единая точка входа для пойманных экземпляров: лобби тянет за собой все
+    // процессоры (они создаются в его конструкторе), а те — свои.
+    function onProcInstance(kind, proc) {
+        if (!proc) return;
+        try {
+            if (kind === 'lobby') {
+                state.lobby = proc;
+                patchLobby(proc);
+                onProcInstance('quest', proc.FProcessorQuest);
+                onProcInstance('battle', proc.FProcessorBattleScene);
+                onProcInstance('world', proc.FProcessorWorldMap);
+                if (proc.FProcessorMainScene) state.mainScene = proc.FProcessorMainScene;
+                return;
+            }
+            if (kind === 'quest') { onQuestProcessor(proc); return; }
+            if (kind === 'battle') { onBattleScene(proc); return; }
+            if (kind === 'world') { state.world = proc; return; }
+        } catch (err) { log('proc ' + kind, err); }
+    }
+
+    // Ответ на вход в стадию. Код != 0 — сервер отказал (например,
+    // «Prerequisite stage not cleared»); запоминаем его, чтобы не спамить
+    // Enter_Hurdle и не множить текст ошибки на экране. Поток не сдвигаем:
+    // сохраняем/восстанавливаем позицию чтения, штатный обработчик читает сам.
+    function patchLobby(proc) {
+        if (!proc || proc.__aqLobbyPatched) return;
+        const orig = proc.PacketPerform_SC_Enter_Hurdle;
+        if (typeof orig !== 'function') return;
+        proc.PacketPerform_SC_Enter_Hurdle = function (packet) {
+            try { noteEnterHurdle(packet, 'лобби'); } catch (err) { log('enter hurdle', err); }
+            return orig.apply(this, arguments);
+        };
+        proc.__aqLobbyPatched = true;
+    }
+
+    // Ответ сервера на запрос задания приходит в `FTaskAction` и разбирается
+    // `PerformPacket_SC_QuestActionRet` → `HandleQuestAction`. Перехватываем
+    // вызов на живом экземпляре: так видно `ResultCode` (0 — успех) и можно
+    // не повторять заведомо отклонённый пакет.
+    function patchProcessor(proc) {
+        try {
+            if (!proc || proc.__aqInstPatched) return;
+            if (typeof proc.HandleQuestAction !== 'function') return;
+            const orig = proc.HandleQuestAction;
+            proc.HandleQuestAction = function (action) {
+                let out;
+                try {
+                    out = orig.apply(this, arguments);
+                } finally {
+                    try { noteQuestResult(action); } catch (err) { log('result', err); }
+                }
+                return out;
+            };
+            proc.__aqInstPatched = true;
+        } catch (err) { log('patch processor', err); }
+    }
+
+    function noteQuestResult(action) {
+        if (!action) return;
+        const id = num(action.QuestID);
+        const code = num(action.ResultCode, 0);
+        const act = num(action.ActionID, -1);
+        state.lastResult = { id, action: act, code, at: Date.now() };
+        if (!id) return;
+        if (code === 0) {
+            if (act === ACTION_COMPLETE) {
+                state.stats.completed++;
+                addLog('сервер: #' + id + ' сдано', 'ok');
+            } else {
+                state.stats.accepted++;
+                addLog('сервер: #' + id + ' принято', 'ok');
+            }
+            return;
+        }
+        state.stats.rejected++;
+        addLog('сервер отказал: #' + id + ' (код ' + code + ')', 'err');
+        // Отказ на «мгновенную» попытку: выдерживаем длинную паузу, чтобы не спамить.
+        for (const prefix of ['a:', 'c:']) {
+            const rec = state.pending.get(prefix + id);
+            if (rec) {
+                rec.fail = code;
+                rec.at = Date.now();
+            }
+        }
+    }
+
+    function looksLikeBattleScene(proc) {
+        try {
+            return !!(proc && (proc.FGroupMonsterVect || proc.FSceneModel || proc.FPassDoor));
+        } catch { return false; }
+    }
+
+    // SC_StarInfo приходит в боевой сцене только после полной зачистки миссии:
+    // именно в этот момент `TProcessorBattleScene` вызывает FOnCheckTask.
+    // Запоминаем событие, чтобы следующий тик вернул персонажа в город.
+    // Повторные сигналы (StarInfo + FIsPass + прогресс) не должны плодить
+    // одинаковые строки и накручивать счётчик стадий.
+    function markStageCleared(reason) {
+        const now = Date.now();
+        if (state.clearedAt) return false;
+        if (now < state.clearedCooldownUntil) return false;
+        state.clearedAt = now;
+        state.clearedCooldownUntil = now + STALL_ESCAPE_MS;
+        state.enterErr = null;
+        state.enterTry = null;
+        state.battleIdleSince = 0;
+        state.combat.clear();
+        state.stats.stages++;
+        addLog('стадия пройдена' + (reason ? ' (' + reason + ')' : '') +
+            (state.stats.stages > 1 ? ' (всего ' + state.stats.stages + ')' : ''), 'ok');
+        return true;
+    }
+
+    function onStageCleared(proc, info) {
+        // Ручная «трата стамины» работает и при выключенной автоматике:
+        // ей тоже нужно отмечать зачистку, иначе серия не посчитает проход.
+        const spending = !!state.spend.active;
+        if (!spending && (!cfg.master || !cfg.returnHome)) return;
+        // SC_StarInfo — сам факт зачистки стадии, независимо от того, поймали
+        // ли мы живой экземпляр сцены: раньше проверка `looksLikeBattleScene`
+        // отбрасывала событие, и модуль «не видел» Stage cleared.
+        if (looksLikeBattleScene(proc)) state.battleScene = proc;
+        const mission = num(info && info.mission);
+        markStageCleared(mission > 0 ? 'SC_StarInfo, миссия ' + mission : 'SC_StarInfo');
+    }
+
+    // Снимаем «протухший» признак пройденной стадии. Клиент поднимает FIsPass
+    // в SC_StarInfo и гасит его только в ShowPassWindow; так как мы уходим в
+    // город пакетом, окно наград не показывается и флаг остаётся включённым.
+    // Без сброса следующая стадия считалась бы зачищенной до боя.
+    function resetPassFlag() {
+        try {
+            const battle = state.battleScene;
+            if (!battle) return;
+            if (battle.FIsPass) battle.FIsPass = false;
+            if (battle.FPassNodalWindow) battle.FPassNodalWindow.visible = false;
+        } catch { /* ignore */ }
+    }
+
+    // Мгновенный режим не должен показывать бои: если рядом есть наш модуль
+    // Battle Skip, включаем ему авто-скип (и сохраняем в его localStorage).
+    // Модули стартуют в произвольном порядке, поэтому, пока живого объекта нет,
+    // продолжаем проверять каждый тик, а в localStorage пишем только один раз.
+    function syncBattleSkip() {
+        if (!cfg.instant || state.skipSynced) return;
+        try {
+            const bs = win.BattleSkip;
+            if (bs && bs.cfg) {
+                if (!bs.cfg.autoSkip) {
+                    bs.cfg.autoSkip = true;
+                    try { win.localStorage.setItem('bs_cfg_v1', JSON.stringify(bs.cfg)); } catch { /* ignore */ }
+                    addLog('авто-скип боя включён', 'ok');
+                }
+                state.skipSynced = true;
+                return;
+            }
+            if (state.skipPersisted) return;
+            const raw = win.localStorage && win.localStorage.getItem('bs_cfg_v1');
+            const obj = raw ? JSON.parse(raw) : {};
+            if (!obj.autoSkip) {
+                obj.autoSkip = true;
+                win.localStorage.setItem('bs_cfg_v1', JSON.stringify(obj));
+            }
+            state.skipPersisted = true;
+        } catch { /* ignore */ }
+    }
+
+    function ensurePatched(g) {
+        if (!g) return false;
+        let changed = false;
+
+        // Живой экземпляр TProcessorQuest: Mount вызывается при открытии лобби,
+        // LogicsPerform — каждый кадр, поэтому патч быстро его поймает.
+        try {
+            const Q = g.TProcessorQuest;
+            const p = Q && Q.prototype;
+            if (p && !p.__aqQuestPatched) {
+                wrapMethod(p, 'Mount', function () { onQuestProcessor(this); scheduleEvaluate(); });
+                wrapMethod(p, 'LogicsPerform', function () { if (looksLikeQuestProcessor(this)) onQuestProcessor(this); });
+                wrapMethod(p, 'ResourcesPerform_UIDispatch', function () { if (looksLikeQuestProcessor(this)) onQuestProcessor(this); });
+                wrapMethod(p, 'HandleQuestAction', function () { onQuestProcessor(this); scheduleEvaluate(); });
+                p.__aqQuestPatched = true;
+                changed = true;
+            }
+        } catch (err) { log('patch quest', err); }
+
+        // Главная сцена нужна как запасной путь для «Go!», если процессор ещё
+        // не поймали: у неё есть AutoSearchWay(quest).
+        try {
+            const M = g.TProcessorMainScene;
+            const p = M && M.prototype;
+            if (p && !p.__aqScenePatched) {
+                wrapMethod(p, 'Mount', function () { state.mainScene = this; });
+                wrapMethod(p, 'LogicsPerform', function () { state.mainScene = this; });
+                p.__aqScenePatched = true;
+                changed = true;
+            }
+        } catch (err) { log('patch scene', err); }
+
+        // Диспетчер всех пакетов процессора: `PacketProcess` → `PacketPerform`,
+        // который берёт обработчик из `FPacketRoutines`. Прототипные патчи
+        // `PacketPerform_SC_*` не срабатывают (в реестре лежит привязанный
+        // метод экземпляра), поэтому слушаем общий вход базового класса.
+        // Обёртка вызывается ДО штатного обработчика: так ответ на
+        // `CS_Enter_Hurdle` читается, пока клиент не сдвинул поток данных.
+        // `PacketPerform` определён только в `TProcessorGame`, а боевая сцена
+        // наследует его через `TProcessorLobbyPlate → TProcessorLobbyModule`,
+        // поэтому патча базового класса достаточно: пакет `SC_StarInfo`,
+        // пришедший в сцену, тоже проходит через него (`this` — экземпляр
+        // сцены). Отдельный патч `TProcessorBattleScene` не нужен и дал бы
+        // двойной вызов `onAnyPacket` (схлопывается только по `claimNote`).
+        try {
+            for (const name of ['TProcessorGame', 'TProcessorBattleScene']) {
+                const C = g[name];
+                const p = C && C.prototype;
+                if (!p || p.__aqHubPatched) continue;
+                const orig = p.PacketPerform;
+                if (typeof orig !== 'function') continue;
+                const wrapped = function (packet) {
+                    try { onAnyPacket(this, packet); } catch (err) { log('packet hub', err); }
+                    return orig.apply(this, arguments);
+                };
+                wrapped.__aqWrapped = true;
+                p.PacketPerform = wrapped;
+                p.__aqHubPatched = true;
+                changed = true;
+                break;
+            }
+        } catch (err) { log('patch hub', err); }
+
+        // Живой экземпляр боевой сцены: по нему видно, остались ли монстры в
+        // слое (FGroupMonsterVect) и открылась ли дверь (FPassDoor). Пакет
+        // SC_StarInfo помечает стадию пройденной — после него возвращаемся в город.
+        try {
+            const B = g.TProcessorBattleScene;
+            const p = B && B.prototype;
+            if (p && !p.__aqBattlePatched) {
+                wrapMethod(p, 'Mount', function () {
+                    if (looksLikeBattleScene(this)) state.battleScene = this;
+                });
+                wrapMethod(p, 'LogicsPerform', function () {
+                    if (looksLikeBattleScene(this)) state.battleScene = this;
+                });
+                wrapMethod(p, 'PacketPerform_SC_StarInfo', function (packet) {
+                    noteStarInfo(this, packet);
+                });
+                wrapMethod(p, 'PacketPerform_SC_FightOk', function (packet) {
+                    noteFightOk(packet, 'прототип');
+                });
+                wrapMethod(p, 'PacketPerform_SC_MoveToNextLayerRet', function (packet) {
+                    noteMoveNextLayer(packet, 'прототип');
+                });
+                p.__aqBattlePatched = true;
+                changed = true;
+            }
+        } catch (err) { log('patch battle', err); }
+
+        // Живой TBattleHandle (процессор анимации боя): по нему видно окно
+        // итога боя. В кампании клиент ждёт Confirm и только потом снимает
+        // убитую группу монстров — закрываем окно сами в автоматике/серии
+        // стамины, иначе «Monsters Left» стоит на месте.
+        try {
+            const H = g.TBattleHandle;
+            const p = H && H.prototype;
+            if (p && !p.__aqHandlePatched) {
+                wrapMethod(p, 'OnEndBattle', function () { onBattleEnded(this); });
+                // Результат боя: поражение останавливает автоматику сразу, а не
+                // после FIGHT_GUARD_MS и повторного BattleStart.
+                wrapMethod(p, 'PacketPerform_SC_SingleBattleResult', function () {
+                    stopOnDefeat(this);
+                });
+                p.__aqHandlePatched = true;
+                changed = true;
+            }
+        } catch (err) { log('patch battle handle', err); }
+
+        if (changed) addLog('патчи клиента наложены', 'ok');
+        return changed;
+    }
+
+    // ------------------------------------------------------------------ задания
+    function listCount(list) {
+        if (!list) return 0;
+        try {
+            const c = list.Count;
+            if (typeof c === 'number') return c;
+        } catch { /* ignore */ }
+        try {
+            if (typeof list.length === 'number') return list.length;
+        } catch { /* ignore */ }
+        return 0;
+    }
+
+    function listAt(list, index) {
+        if (!list) return null;
+        const getters = ['GetQuestByIndex', 'GetInventoryByIndex', 'GetAttributeByIndex',
+            'GetEntityByIndex', 'GetHeroByIndex'];
+        for (const name of getters) {
+            try {
+                if (typeof list[name] === 'function') return list[name](index);
+            } catch { /* ignore */ }
+        }
+        try { return list[index]; } catch { return null; }
+    }
+
+    function questId(q) {
+        if (!q) return 0;
+        try {
+            const v = q.Identifier;
+            if (v != null) return num(v);
+        } catch { /* ignore */ }
+        try { return num(q.CurQuestId); } catch { return 0; }
+    }
+
+    const QUEST_TYPE_NAMES = ['', '[Main]', '[Side]', '[Challenge]'];
+
+    // Имя задания как в клиенте: GetTaskNameString() = FQuestTypeName[Category] + Name.
+    function questLabel(s) {
+        const q = s && s.q;
+        const name = plain(q && q.Name);
+        const id = s ? s.id : 0;
+        const prefix = QUEST_TYPE_NAMES[num(s && s.category, 0)] || '';
+        const full = prefix && name ? prefix + ' ' + name : name;
+        return full ? full + ' (#' + id + ')' : '#' + id;
+    }
+
+    function questTarget(q) {
+        const raw = q && (q.Guiding || q.Description || q.GuideEnd || q.GuideBefor);
+        const text = plain(String(raw == null ? '' : raw).split('#').join(' '))
+            .replace(/\s+/g, ' ').trim();
+        return text.length > 120 ? text.slice(0, 117) + '...' : text;
+    }
+
+    function snapshot(q) {
+        if (!q) return null;
+        const id = questId(q);
+        if (!id) return null;
+        let stateValue = STATE_ACCEPT;
+        let eventType = 0;
+        let level = 0;
+        let killTime = 0;
+        let killDone = 0;
+        let canInstant = false;
+        let cityId = 0;
+        let campId = 0;
+        let hasKill = false;
+        try { hasKill = ('KillTime' in q) || ('CurrentfKillTime' in q); } catch { /* ignore */ }
+        try { stateValue = num(q.TaskState, STATE_ACCEPT); } catch { /* ignore */ }
+        try { eventType = num(q.EventType); } catch { /* ignore */ }
+        try { level = num(q.RequirementLevelMin); } catch { /* ignore */ }
+        try { killTime = num(q.KillTime); } catch { /* ignore */ }
+        try { killDone = num(q.CurrentfKillTime); } catch { /* ignore */ }
+        try { canInstant = !!q.CanInstant; } catch { /* ignore */ }
+        try { cityId = num(q.CityID); } catch { /* ignore */ }
+        try { campId = num(q.CampId); } catch { /* ignore */ }
+        let category = 0;
+        try { category = num(q.Category); } catch { /* ignore */ }
+        return {
+            q, id, name: plain(q.Name), category, state: stateValue, eventType, level,
+            target: questTarget(q), killTime, killDone, hasKill, canInstant, cityId, campId,
+        };
+    }
+
+    // Что делать с текущим заданием прямо сейчас.
+    //   complete — можно/нужно сдавать пакетом ACTION_COMPLETE;
+    //   fight    — kill-задание ещё не добито: сначала бой, сдача запрещена;
+    //   navigate — пакетом не сдать, ведём персонажа клиентским «Go!»;
+    //   skip     — не наше состояние.
+    function decideQuest(snap) {
+        if (!snap) return 'skip';
+        if (snap.state === STATE_TASKBACK) return 'complete';
+        if (snap.state !== STATE_TASKING) return 'skip';
+        if (snap.eventType === QUEST_EVENT_KILL_MONSTER) {
+            // Ровно как CheckAndDoCompleteObject в клиенте: сдавать можно только
+            // когда прогресс добит (CurrentfKillTime >= KillTime). Если полей
+            // прогресса в объекте нет — не сдаём вслепую, а отправляем в бой.
+            if (!snap.hasKill) return 'fight';
+            if (snap.killTime > 0 && snap.killDone < snap.killTime) return 'fight';
+            return 'complete';
+        }
+        if (snap.eventType === QUEST_EVENT_JUST_RUN) return 'complete';
+        return snap.canInstant ? 'complete' : 'navigate';
+    }
+
+    function questProgress(snap) {
+        // KillTime — сколько раз задание нужно выполнить, CurrentfKillTime — сделано.
+        if (!snap || !(snap.killTime > 0)) return '';
+        return snap.killDone + '/' + snap.killTime;
+    }
+
+    // Открытая миссия кампании — по ней клиент подрезает цель «Go!».
+    function curMissionId(g) {
+        try { return num(g.SLogicsCore.Nodal.CurMissionID); } catch { return 0; }
+    }
+
+    // Одна строка на задание для подробной диагностики: состояние, тип,
+    // прогресс kill-цели, город/стадия. По ней видно, какое именно задание
+    // модуль считает текущим и почему он его ещё не закрыл.
+    function snapDigest(s) {
+        if (!s) return '—';
+        const bits = ['#' + s.id, s.name || 'без имени',
+            'state ' + s.state + ' (' + questStateLabel(s.state) + ')',
+            'event ' + s.eventType, 'lvl ' + s.level];
+        if (s.hasKill || s.eventType === QUEST_EVENT_KILL_MONSTER) {
+            bits.push('kill ' + s.killDone + '/' + s.killTime);
+        }
+        if (s.cityId) bits.push('city ' + s.cityId);
+        if (s.campId) bits.push('camp ' + s.campId);
+        if (s.canInstant) bits.push('instant');
+        return bits.join(', ');
+    }
+
+    function pushList(out, list) {
+        const n = listCount(list);
+        for (let i = 0; i < n; i++) {
+            const snap = snapshot(listAt(list, i));
+            if (snap) out.push(snap);
+        }
+    }
+
+    function collectQuests(ch) {
+        const available = [];
+        const current = [];
+        try { pushList(available, ch.MainQuestsCanAccept); } catch { /* ignore */ }
+        try { pushList(available, ch.SubQuestsCanAccept); } catch { /* ignore */ }
+        try { pushList(current, ch.MainQuestsAlreadyAccept); } catch { /* ignore */ }
+        try { pushList(current, ch.SubQuestsAlreadyAccept); } catch { /* ignore */ }
+        return { available, current };
+    }
+
+    // ------------------------------------------------------------------ действия
+    function sendPacket(g, action, id) {
+        try {
+            const net = g && g.SNetworkCore;
+            const C = g && g.CONST_NETWORK;
+            if (!net || !C) return false;
+            const packetId = C.PACKETID_CS_Task_QuestActionReq;
+            if (packetId == null) return false;
+            const packet = net.PacketAcquire(packetId);
+            if (!packet) return false;
+            packet.Data.writeInt(id);
+            packet.Data.writeByte(action);
+            net.Transceiver.PacketTransmit(packet);
+            return true;
+        } catch (err) { log('packet', err); return false; }
+    }
+
+    // Используем собственный метод процессора, затем — прямой пакет.
+    function sendQuestAction(g, action, id) {
+        const proc = state.proc;
+        try {
+            if (proc && typeof proc.PerformPacket_CS_UserTaskReq === 'function') {
+                proc.PerformPacket_CS_UserTaskReq(action, id);
+                return true;
+            }
+        } catch (err) { log('send proc', err); }
+        return sendPacket(g, action, id);
+    }
+
+    function goQuest(g, q) {
+        const proc = state.proc;
+        try {
+            if (proc && typeof proc.HandleSearchWay === 'function') {
+                proc.HandleSearchWay(q);
+                return true;
+            }
+        } catch (err) { log('go proc', err); }
+        const scene = state.mainScene;
+        try {
+            if (scene && typeof scene.AutoSearchWay === 'function') {
+                scene.AutoSearchWay(q);
+                return true;
+            }
+        } catch (err) { log('go scene', err); }
+        try {
+            if (g.SLogicsCore) {
+                g.SLogicsCore.AutoSearching = true;
+                g.SLogicsCore.AutoSearchQuest = q;
+                return true;
+            }
+        } catch (err) { log('go flags', err); }
+        return false;
+    }
+
+    // Где сейчас персонаж: 'town' | 'world' | 'battle' ('' — неизвестно).
+    function sceneOf(g) {
+        let pos = -1;
+        try { pos = num(g.SLogicsCore.Character.RoleSencePosition, -1); } catch { /* ignore */ }
+        let C = null;
+        try { C = g.CONST_COMMON; } catch { /* ignore */ }
+        if (C) {
+            if (C.SCENEPOSITION_BATTLESENCE != null && pos === num(C.SCENEPOSITION_BATTLESENCE)) return 'battle';
+            if (C.SCENEPOSITION_WORLDMAP != null && pos === num(C.SCENEPOSITION_WORLDMAP)) return 'world';
+            if (C.SCENEPOSITION_MAINCITY != null && pos === num(C.SCENEPOSITION_MAINCITY)) return 'town';
+        }
+        return '';
+    }
+
+    // Пакет без полезной нагрузки: так клиент сам просит сервер перейти на
+    // карту мира (ProcessorEnterWorldMapReq), без ходьбы по городу.
+    function sendPacketNoPayload(g, packetName) {
+        try {
+            const net = g && g.SNetworkCore;
+            const C = g && g.CONST_NETWORK;
+            const packetId = C && C[packetName];
+            if (!net || packetId == null) return false;
+            const packet = net.PacketAcquire(packetId);
+            if (!packet) return false;
+            net.Transceiver.PacketTransmit(packet);
+            return true;
+        } catch (err) { log('packet ' + packetName, err); return false; }
+    }
+
+    // Вход на карту мира пакетом — главный герой остаётся на месте.
+    function sendEnterWorldMap(g) {
+        return sendPacketNoPayload(g, 'PACKETID_CS_Enter_WorldMap');
+    }
+
+    // Начало боя пакетом: как TProcessorBattleScene.FightMonster(0) при
+    // столкновении с первой группой монстров, только без анимации ходьбы.
+    function sendBattleStart(g, index) {
+        try {
+            const net = g && g.SNetworkCore;
+            const C = g && g.CONST_NETWORK;
+            const packetId = C && C.PACKETID_CS_BattleStart;
+            if (!net || packetId == null) return false;
+            const packet = net.PacketAcquire(packetId);
+            if (!packet || !packet.Data) return false;
+            packet.Data.writeShort(num(index, 0));
+            net.Transceiver.PacketTransmit(packet);
+            return true;
+        } catch (err) { log('battle start', err); return false; }
+    }
+
+    // Миссия кампании из локальной базы клиента: `Campaign` — город, в котором
+    // она находится (так же поступает TProcessorWorldMap.SetGoto при подрезке).
+    function blockPointOf(g, missionId) {
+        try {
+            const R = g.SResourcesCore && g.SResourcesCore.ResourceBin;
+            const D = g.CONST_DATEBASEVO;
+            if (!R || !D || D.RESOURCEID_BlockPoint == null || typeof R.GetDatebase !== 'function') return null;
+            return R.GetDatebase(D.RESOURCEID_BlockPoint, missionId) || null;
+        } catch { return null; }
+    }
+
+    // Подпись стадии как в заданиях клиента: BlockPoint.FName уже содержит
+    // название и номер в скобках («Clear stage Gloomy Forest (3)»). В записи
+    // базы префикс F отброшен, поэтому читаем Name (и FName — на всякий случай).
+    // Если записи нет, показываем хотя бы номер.
+    function stageLabel(g, missionId) {
+        const id = num(missionId);
+        const bp = id > 0 ? blockPointOf(g, id) : null;
+        const name = bp ? plain(bp.Name || bp.FName) : '';
+        return name || (id > 0 ? '#' + id : '');
+    }
+
+    // Цель входа в стадию. Сервер не пускает в миссию выше текущей открытой
+    // (`SC_Enter_Hurdle` → «Prerequisite stage not cleared»); клиент сам
+    // подрезает цель «Go!» до `SLogicsCore.Nodal.CurMissionID` в
+    // TProcessorWorldMap.SetGoto. Повторяем это: сначала проходим недостающую
+    // предстадию, затем — стадию задания.
+    function stageTargetOf(g, snap) {
+        let city = num(snap && snap.cityId);
+        let mission = num(snap && snap.campId);
+        let clamped = false;
+        let cur = 0;
+        try { cur = num(g.SLogicsCore.Nodal.CurMissionID); } catch { cur = 0; }
+        if (cur > 0 && mission > cur) {
+            mission = cur;
+            clamped = true;
+            const bp = blockPointOf(g, mission);
+            const camp = num(bp && bp.Campaign);
+            if (camp > 0) city = camp;
+        }
+        return { city, mission, clamped, cur };
+    }
+
+    // Миссия, которую клиент реально открыл в боевой сцене.
+    function sceneMissionOf(battle) {
+        try { return num(battle && battle.FSceneModel && battle.FSceneModel.MissionId); } catch { return 0; }
+    }
+
+    // Сверка стадии с текущим заданием. Вошли в `state.enterTry.mission`,
+    // клиент открыл `FSceneModel.MissionId`, задание требует `snap.campId`.
+    // Предстадия кампании (вход подрезан до CurMissionID) — норма, но всё
+    // равно возвращаем текст расхождения для журнала.
+    function missionMismatch(snap, battle) {
+        const actual = sceneMissionOf(battle);
+        if (!actual) return '';
+        const entered = num(state.enterTry && state.enterTry.mission);
+        const want = num(snap && snap.campId);
+        if (entered > 0) {
+            if (actual === entered || actual === want) return '';
+            return 'открыта миссия ' + actual + ', входили в ' + entered +
+                (want ? ', задание требует ' + want : '');
+        }
+        // Стадию открыл сам клиент («Go!»): цепочка кампании идёт по
+        // возрастанию, поэтому младшая миссия — нормальная предстадия,
+        // а старшая уже не наша (kill-цель не сдвинется).
+        if (want > 0 && actual > want) {
+            return 'открыта миссия ' + actual + ', задание требует ' + want;
+        }
+        return '';
+    }
+
+    // Вход в стадию задания тем же запросом, что шлёт клиент из окна выбора
+    // миссии (TNodalMission.OnEnterBattle): cityID, missionID — два int.
+    function sendEnterHurdle(g, snap, target) {
+        try {
+            const net = g && g.SNetworkCore;
+            const C = g && g.CONST_NETWORK;
+            const packetId = C && C.PACKETID_CS_Enter_Hurdle;
+            const city = num(target && target.city) || num(snap && snap.cityId);
+            const mission = num(target && target.mission) || num(snap && snap.campId);
+            if (!net || packetId == null || !city || !mission) return false;
+            const packet = net.PacketAcquire(packetId);
+            if (!packet || !packet.Data) return false;
+            packet.Data.writeInt(city);
+            packet.Data.writeInt(mission);
+            net.Transceiver.PacketTransmit(packet);
+            return true;
+        } catch (err) { log('enter hurdle', err); return false; }
+    }
+
+    // Переход на следующий слой стадии: ровно то, что шлёт клиент, когда
+    // монстры слоя добиты и открылась дверь (`EnterNextLayer`).
+    function sendEnterNextLayer(g) {
+        return sendPacketNoPayload(g, 'PACKETID_CS_LOBBY_Hurdle_EnterNextLayer');
+    }
+
+    function townIdOf(g) {
+        const override = num(cfg.homeTownId);
+        if (override > 0) return override;
+        try { return num(g.SLogicsCore.Character.TownID); } catch { return 0; }
+    }
+
+    // Возврат в город: `CS_LOBBY_Enter_Town` с текущим TownID (NoviceVillage).
+    function sendEnterTown(g) {
+        try {
+            const net = g && g.SNetworkCore;
+            const C = g && g.CONST_NETWORK;
+            const packetId = C && C.PACKETID_CS_LOBBY_Enter_Town;
+            const townId = townIdOf(g);
+            if (!net || packetId == null || !townId) return false;
+            const packet = net.PacketAcquire(packetId);
+            if (!packet || !packet.Data) return false;
+            packet.Data.writeUnsignedInt(townId);
+            net.Transceiver.PacketTransmit(packet);
+            return true;
+        } catch (err) { log('enter town', err); return false; }
+    }
+
+    // Аварийный выход из боя: ровно то, что делает кнопка «Back → Back to City»
+    // (`ProcessorsOnEnterTown` → `CS_LOBBY_Enter_Town`). Нужен, когда стадия
+    // уже зачищена, но экран результата/платформа не отпускает персонажа, а
+    // пакет о следующем слое больше ничего не меняет.
+    function forceReturnToTown(g, reason) {
+        const now = Date.now();
+        if (rewardBusy(now)) return false;   // сначала выбираем карточку награды
+        if (now - state.escapeAt < ESCAPE_GRACE_MS) return false;
+        if (!sendEnterTown(g)) return false;
+        state.escapeAt = now;
+        state.returnAt = now;
+        state.battleIdleSince = 0;
+        state.stats.escapes++;
+        resetPassFlag();
+        addLog('выход в город (' + reason + ')', 'action');
+        return true;
+    }
+
+    // Возврат в город после пройденной стадии. Признак ставится в
+    // `PacketPerform_SC_StarInfo`; пакет шлём, пока персонаж не в городе.
+    // Страховка: если StarInfo не перехватили, но kill-задание уже засчитано
+    // («к сдаче»/прогресс добит), из боевой сцены всё равно уходим.
+    function driveReturnHome(g, scene, quests, force) {
+        const now = Date.now();
+        // В городе всегда снимаем флаги, даже если «в город» выключено:
+        // иначе после аварийного выхода бой навсегда остался бы «пройденным».
+        if (scene === 'town') {
+            if (state.returnAt) {
+                state.stats.returns++;
+                addLog('в городе', 'ok');
+            }
+            state.clearedAt = 0;
+            state.returnAt = 0;
+            state.escapeAt = 0;
+            state.battleIdleSince = 0;
+            state.enterErr = null;
+            state.enterTry = null;
+            state.pendingBattle = null;
+            state.fightAt = 0;
+            detail('home-town', 'город: флаги стадии сброшены (cleared/return/escape)');
+            return false;
+        }
+        if (!force && (!cfg.master || !cfg.returnHome)) return false;
+        if (!state.clearedAt) {
+            const doneInBattle = !!(quests && scene === 'battle' && quests.current.some((snap) =>
+                snap.eventType === QUEST_EVENT_KILL_MONSTER &&
+                (snap.state === STATE_TASKBACK ||
+                    (snap.killTime > 0 && snap.killDone >= snap.killTime))));
+            if (!doneInBattle) return false;
+            if (!markStageCleared('по прогрессу')) return false;
+        }
+        if (now - state.returnAt < COMBAT_RETRY_MS) {
+            detail('home-wait', 'возврат в город: жду смены сцены, повтор через ' +
+                Math.ceil((COMBAT_RETRY_MS - (now - state.returnAt)) / 1000) + ' с', 'info', 4000);
+            return true;
+        }
+        // Награда стадии забирается до выхода: окно выбора карточки открыто.
+        if (rewardBusy(now)) {
+            detail('home-reward', 'возврат в город: сначала карточка награды', 'info', 4000);
+            return true;
+        }
+        if (sendEnterTown(g)) {
+            state.returnAt = now;
+            resetPassFlag();
+            addLog('в город (пакет)', 'action');
+        }
+        return true;
+    }
+
+    // Kill-задание: сначала добить цель, потом сдавать. Всё делается пакетами,
+    // без ходьбы главного героя:
+    //   город/неизвестно → CS_Enter_WorldMap;
+    //   карта мира        → CS_Enter_Hurdle (cityID, missionID);
+    //   бой, есть мобы    → CS_BattleStart(0), как при столкновении с монстром;
+    //   бой, дверь открыта → CS_LOBBY_Hurdle_EnterNextLayer (следующий слой).
+    // ACTION_COMPLETE не отправляется, пока CurrentfKillTime < KillTime.
+    function driveCombat(g, snap) {
+        if (!snap || !snap.q) return;
+        const now = Date.now();
+        const rec = state.combat.get(snap.id) || { at: 0, tries: 0, battleAt: 0, layerAt: 0,
+            groups: -1, groupsAt: 0, blindSince: 0, startedAt: 0, enterProgress: '',
+            enterAt: 0 };
+        const progress = questProgress(snap);
+        const scene = sceneOf(g);
+        const suffix = progress ? ' (' + progress + ')' : '';
+        // Смена сцены — новый шаг цепочки: не ждём старый таймер, шлём сразу.
+        if (rec.scene !== scene) {
+            rec.scene = scene;
+            rec.at = 0;
+            rec.battleAt = 0;
+            rec.layerAt = 0;
+            rec.groups = -1;
+            rec.groupsAt = now;
+            rec.logged = false;
+            rec.layerLogged = false;
+            rec.blind = 0;
+            rec.sentGroups = -1;
+            rec.emptySince = 0;
+            rec.blindSince = 0;
+            rec.enterAt = 0;
+            addLog('шаг боя ' + questLabel(snap) + suffix + ': сцена ' +
+                (scene || 'неизвестна') + ', CurMissionID ' + curMissionId(g), 'info');
+        }
+        state.combat.set(snap.id, rec);
+
+        // Карта мира — это уже новая попытка стадии: снимаем защиту от
+        // повторного «стадия пройдена», чтобы следующая зачистка считалась.
+        if (scene === 'world') state.clearedCooldownUntil = 0;
+
+        // Выносливость: при 0 клиент даже не пускает в стадию («Not enough
+        // Power»), а сервер отвечает на CS_BattleStart кодом 86 «Not enough
+        // Orders». Без этой проверки модуль бесконечно входил в стадию, не
+        // мог начать бой и выходил обратно — kill-задание не двигалось.
+        // Ждём восстановления (1 за 30 минут) и не трогаем стадию.
+        const vit = vitalityOf(g);
+        const novitalLocal = !!(vit && vit.total <= 0);
+        const novitalRecent = !!(state.noVitality &&
+            now - num(state.noVitality.at) < NOVITAL_BACKOFF_MS);
+        if (novitalLocal || novitalRecent) {
+            if (novitalLocal) state.noVitality = { at: now, code: 86, total: vit.total };
+            if (scene === 'battle') forceReturnToTown(g, 'нет выносливости');
+            detail('novital', 'выносливость ' + vitalityText(vit) +
+                ': бой не начать (сервер ответит кодом 86 «Not enough Orders»). ' +
+                'Она восстанавливается 1 за 30 минут — стадию не открываю, жду.', 'warn', 60000);
+            return;
+        }
+        if (state.noVitality) {
+            state.noVitality = null;
+            detail('novital-ok', 'выносливость снова есть: ' + vitalityText(vit), 'ok');
+        }
+
+        // В бою не идём к монстру: смотрим на живой экземпляр боевой сцены.
+        //   есть группы   → BattleStart(0);
+        //   групп нет     → ждём открытую дверь (FPassDoor.Visible) и просим
+        //                   следующий слой; именно так делает клиент.
+        if (scene === 'battle') {
+            const battle = state.battleScene;
+            let groups = -1;
+            let rawPass = false;
+            let pass = false;
+            let door = false;
+            let sceneInfo = '';
+            // В клиенте у кастомных объектов свойство `Visible`, а у обычных
+            // DisplayObject — `visible`; проверяем оба варианта.
+            const shown = (o) => !!(o && (o.Visible || o.visible));
+            try {
+                if (battle) {
+                    if (battle.FGroupMonsterVect != null) groups = num(battle.FGroupMonsterVect.length, -1);
+                    rawPass = !!battle.FIsPass;
+                    pass = rawPass || shown(battle.FPassNodalWindow);
+                    door = shown(battle.FPassDoor);
+                    try {
+                        const model = battle.FSceneModel;
+                        if (model) {
+                            sceneInfo = ', миссия ' + num(model.MissionId) +
+                                ', город ' + num(model.CityId) +
+                                ', мобов в модели ' + listCount(model.Monsters);
+                        }
+                    } catch { /* ignore */ }
+                }
+            } catch { /* ignore */ }
+
+            // Живой экземпляр нашли — «слепой» сценарий с возвратом в город
+            // больше не нужен.
+            if (battle) state.noScene = null;
+
+            // FIsPass поднимается в SC_StarInfo и сбрасывается только когда
+            // клиент показывает окно наград (ShowPassWindow). Мы возвращаемся
+            // в город пакетом, окно не появляется — и флаг навсегда остаётся
+            // «пройдено». Из-за этого каждая следующая стадия считалась
+            // зачищенной ещё до боя (в слое при этом стоят монстры), kill-цель
+            // не получала прогресса, и модуль бесконечно входил/выходил.
+            // Пока в слое есть монстры, стадия точно не пройдена: снимаем
+            // протухший флаг и гасим окно наград.
+            if (groups > 0 && pass) {
+                try {
+                    if (battle.FIsPass) battle.FIsPass = false;
+                    if (battle.FPassNodalWindow) battle.FPassNodalWindow.visible = false;
+                } catch { /* ignore */ }
+                detail('stale:' + snap.id, 'протухший FIsPass сброшен: в слое ' +
+                    groups + ' групп монстров, стадия ещё не пройдена', 'warn');
+                rawPass = false;
+                pass = false;
+            }
+
+            // Живая картина боевой сцены — по изменению или раз в 8 с.
+            detail('battle:' + snap.id,
+                'боевая сцена ' + questLabel(snap) + suffix + ': групп ' + groups +
+                ', FIsPass ' + (rawPass ? 'да' : 'нет') +
+                (pass && !rawPass ? ' (окно наград)' : '') +
+                ', дверь ' + (door ? 'открыта' : 'закрыта') +
+                (battle ? '' : ', экземпляр не пойман') + sceneInfo, 'info', 8000);
+
+            // FIsPass/окно наград — единственный признак полной зачистки миссии,
+            // когда пакет SC_StarInfo перехватить не удалось. Стадию считаем
+            // пройденной только когда в слое уже нет монстров (groups === 0;
+            // -1 = экземпляр ещё не отдал список групп).
+            if (pass && groups === 0) {
+                if (!markStageCleared('сцена пройдена') && !state.clearedAt) {
+                    forceReturnToTown(g, 'стадия пройдена');
+                }
+                return;
+            }
+            if (state.clearedAt) return;
+            // Уже попросили выход в город — не спамим пакетом каждый тик.
+            if (now - state.escapeAt < ESCAPE_GRACE_MS) return;
+            // Сверка с текущим заданием: клиент мог открыть другую миссию
+            // (подрезка CurMissionID, чужой переход, устаревшая сцена).
+            // Пока живой сцены нет, проверять нечего — тогда не гадаем.
+            const mismatch = missionMismatch(snap, battle);
+            if (mismatch) {
+                detail('wrong-mission:' + snap.id, 'стадия не та: ' + mismatch +
+                    ' — выхожу в город и перецеливаюсь на текущее задание', 'warn', 5000);
+                forceReturnToTown(g, 'чужая миссия');
+                return;
+            }
+            // CurMissionID здесь НЕ признак зачистки. Клиент открывает
+            // следующую миссию кампании сразу после засчитанной, но задание
+            // (особенно побочное «убей N») может требовать повторного прохода
+            // уже пройденной стадии: тогда CurMissionID больше enteredMission
+            // с самого входа. Если считать это зачисткой, модуль бьёт один раз,
+            // пишет «стадия пройдена» и уходит в город — ровно та ошибка, из-за
+            // которой многослойные kill-стадии не набирали прогресс.
+            // Зачистку определяем только по SC_StarInfo / FIsPass без монстров.
+            if (groups !== rec.groups) {
+                // Волна добита: клиент снял группу с площадки
+                // (TurnBackBattleScene → FGroupMonsterVect.shift), и панель
+                // «Monsters Left» уменьшилась. Пишем каждую волну, чтобы в
+                // журнале было видно 3 → 2 → 1, а не один бой.
+                if (groups > 0 && rec.groups > 0) {
+                    addLog('волна зачищена: осталось групп ' + groups +
+                        ' · ' + questLabel(snap) + suffix, 'info');
+                }
+                rec.groups = groups;
+                rec.groupsAt = now;
+                if (groups > 0) rec.battleAt = 0;
+                // Слой опустел: подтверждение прошлого боя больше не защищает
+                // следующий слой (там снова нужно начинать бой).
+                if (groups === 0) {
+                    state.fightAt = 0;
+                    state.pendingBattle = null;
+                }
+            }
+            if (groups > 0) {
+                rec.emptySince = 0;
+                rec.blindSince = 0;
+                // BattleStart уже ушёл сразу после Enter_Hurdle (cfg.fast).
+                // Не дублируем его, пока сцена только-только появилась: второй
+                // пакет на тот же слой — лишний расход выносливости.
+                const pb = state.pendingBattle;
+                const enterMission = num(state.enterTry && state.enterTry.mission);
+                if (pb && pb.groups < 0 && pb.mission === enterMission &&
+                    now - pb.at < FAST_ENTRY_GUARD_MS) {
+                    pb.groups = groups;
+                    rec.battleAt = now;
+                    detail('fast-dup:' + snap.id, '[battle] BattleStart уже отправлен при входе ' +
+                        '(миссия ' + pb.mission + '): жду бой без дубля, групп ' + groups,
+                        'info', 6000);
+                    return;
+                }
+                // SC_FightOk с кодом 0 подтвердил старт боя. Пока сервер не
+                // снял группу (бой идёт), новый BattleStart не нужен: иначе на
+                // один kill уходило бы больше одной единицы выносливости.
+                if (state.fightAt && now - state.fightAt < FIGHT_GUARD_MS &&
+                    (state.fightGroups < 0 || state.fightGroups === groups)) {
+                    detail('fight-run:' + snap.id, '[battle] бой идёт (SC_FightOk ' +
+                        Math.ceil((now - state.fightAt) / 1000) + ' с назад, групп ' + groups +
+                        '): без повторного BattleStart', 'info', 8000);
+                    return;
+                }
+                if (now - rec.battleAt >= BATTLE_RESEND_MS) {
+                    rec.battleAt = now;
+                    if (sendBattleStart(g, 0)) {
+                        state.stats.battles++;
+                        state.pendingBattle = null;
+                        const vit = vitalityOf(g);
+                        // Первый бой и каждая новая волна — заметной строкой;
+                        // повторный пакет по таймеру (бой ещё идёт) — только detail.
+                        if (rec.sentGroups !== groups) {
+                            rec.sentGroups = groups;
+                            addLog('[battle] старт боя: ' + questLabel(snap) + suffix +
+                                ' · групп в слое ' + groups +
+                                ' · выносливость ' + vitalityText(vit), 'action');
+                        } else {
+                            detail('battle-resend:' + snap.id, '[battle] повтор BattleStart ' +
+                                '(бой не подтверждён): групп ' + groups + ', выносливость ' +
+                                vitalityText(vit), 'warn', 6000);
+                        }
+                    }
+                } else {
+                    detail('wait-battle:' + snap.id, '[battle] жду повтор BattleStart: ещё ' +
+                        Math.ceil((BATTLE_RESEND_MS - (now - rec.battleAt)) / 1000) + ' с', 'info', 4000);
+                }
+                return;
+            }
+            if (!rec.emptySince) rec.emptySince = now;
+            // Сцена поймана, монстров нет, но дверь ещё не создана — не спешим
+            // просить слой: даём клиенту дорисовать сцену после перехода.
+            if (battle && !door) {
+                detail('wait-door:' + snap.id, 'слой без монстров, дверь ещё закрыта: жду ' +
+                    Math.ceil(Math.max(0, BLIND_RECOVER_MS - (now - rec.groupsAt)) / 1000) + ' с', 'info', 5000);
+                if (now - rec.groupsAt < BLIND_RECOVER_MS) return;
+                // Монстров нет и дверь так и не появилась — стадия фактически
+                // окончена (или экземпляр устарел). Выходим как «Back to City».
+                if (now - rec.emptySince >= STALL_ESCAPE_MS) {
+                    forceReturnToTown(g, 'дверь слоя не открылась');
+                    return;
+                }
+            }
+            // Экземпляр не поймали. Вслепую не воюем: без живой сцены не видно
+            // ни монстров, ни волн, ни двери, ни FIsPass — такой BattleStart
+            // только жжёт выносливость и не двигает kill-цель (именно так
+            // стадия «крутилась» после одного боя). Даём сцене появиться и
+            // выходим в город, а эту миссию минуту не трогаем.
+            if (!battle) {
+                if (!rec.blindSince) rec.blindSince = now;
+                // Прогресс kill-цели двигается — бой реально идёт, просто
+                // экземпляр сцены не поймали. Не выходим и не жжём вход.
+                const moved = !!(progress && rec.enterProgress && progress !== rec.enterProgress);
+                if (moved) {
+                    rec.enterProgress = progress;
+                    rec.blindSince = now;
+                    detail('blind-progress:' + snap.id, 'сцена не поймана, но прогресс задания ' +
+                        'растёт (' + progress + '): бой идёт, жду', 'info', 8000);
+                    return;
+                }
+                // BattleStart уже уходил штатно — это не слепой вход, даём
+                // сцене больше времени (иногда экземпляр создаётся позже).
+                const started = !!rec.startedAt && now - rec.startedAt < BLIND_RECOVER_MS;
+                const grace = started ? BLIND_RECOVER_MS : STAGE_SETTLE_MS;
+                detail('blind:' + snap.id, 'сцена боя не поймана: ' + (started
+                    ? 'BattleStart отправлен, жду экземпляр '
+                    : 'вслепую не воюю, жду экземпляр ') +
+                    Math.ceil(grace / 1000) + ' с, затем выход в город', 'warn', 8000);
+                if (now - rec.blindSince < grace) return;
+                if (started) {
+                    // Не ставим noScene: вход был штатным, пауза не нужна.
+                    addLog('сцена не поймана после BattleStart: выход в город без повторов', 'warn');
+                } else {
+                    state.noScene = { at: now, mission: num(state.enterTry && state.enterTry.mission) };
+                    addLog('сцена боя не поймана: выход в город без боя (вслепую не воюю)', 'warn');
+                }
+                forceReturnToTown(g, started ? 'сцена не поймана после BattleStart' : 'боевая сцена не поймана');
+                return;
+            }
+            if (now - rec.layerAt >= LAYER_RETRY_MS) {
+                rec.layerAt = now;
+                if (sendEnterNextLayer(g) && !rec.layerLogged) {
+                    rec.layerLogged = true;
+                    state.stats.layers++;
+                    addLog('следующий слой (пакет): ' + questLabel(snap) + suffix, 'action');
+                }
+            }
+            // Дверь отправляли, но новый слой с монстрами так и не пришёл:
+            // это финальная стадия — уходим в город.
+            if (now - rec.emptySince >= STALL_ESCAPE_MS) {
+                forceReturnToTown(g, 'слой не открылся');
+            }
+            return;
+        }
+
+        if (now - rec.at < COMBAT_RETRY_MS) return;
+        rec.at = now;
+        rec.tries = (rec.tries || 0) + 1;
+
+        // На карте мира входим в стадию штатным запросом — без навигации.
+        // Цель подрезается до текущей открытой миссии: сервер не пускает вперёд
+        // («Prerequisite stage not cleared»), поэтому сначала проходим недостающую
+        // стадию. После отказа входа выдерживаем паузу, а не долбим пакетом.
+        if (scene === 'world') {
+            const target = stageTargetOf(g, snap);
+            const err = state.enterErr;
+            detail('enter:' + snap.id, 'вход в стадию ' + questLabel(snap) + suffix +
+                ': город ' + target.city + ', миссия ' + target.mission +
+                (target.clamped ? ' (подрезана с ' + num(snap.campId) + ' до CurMissionID ' + target.cur + ')' : ''),
+                'info', 10000);
+            if (err && num(err.mission) === target.mission && now - err.at < HURDLE_FAIL_MS) {
+                detail('enter-wait:' + snap.id, 'вход в миссию ' + target.mission +
+                    ' на паузе после кода ' + err.code + ': ещё ' +
+                    Math.ceil((HURDLE_FAIL_MS - (now - err.at)) / 1000) + ' с', 'warn', 5000);
+                return;
+            }
+            // Стадию входили, но живую боевую сцену так и не поймали — модуль
+            // вышел в город без боя. Минуту не повторяем вход в ту же миссию,
+            // чтобы не жечь выносливость циклом «вход → выход».
+            const ns = state.noScene;
+            if (ns && num(ns.mission) === target.mission && now - num(ns.at) < NO_SCENE_BACKOFF_MS) {
+                detail('noscene-wait:' + snap.id, 'миссия ' + target.mission +
+                    ' на паузе: боевая сцена не поймана, повтор через ' +
+                    Math.ceil((NO_SCENE_BACKOFF_MS - (now - num(ns.at))) / 1000) + ' с',
+                    'warn', 10000);
+                return;
+            }
+            // Уже попросили вход, но сцена ещё не сменилась: не повторяем
+            // Enter_Hurdle (а с ним и BattleStart) каждую секунду. Иначе один
+            // и тот же слой получал несколько стартов боя — лишняя
+            // выносливость. Ждём смену сцены, как клиент после нажатия входа.
+            const enterGrace = Math.max(3000, STAGE_SETTLE_MS);
+            if (rec.enterAt && now - rec.enterAt < enterGrace) {
+                detail('enter-grace:' + snap.id, '[stage] вход уже отправлен ' +
+                    Math.ceil((now - rec.enterAt) / 1000) + ' с назад (миссия ' +
+                    target.mission + '): жду смену сцены без повторов', 'info', 4000);
+                return;
+            }
+            const pbPrev = state.pendingBattle;
+            const pbRecent = !!(pbPrev && pbPrev.mission === target.mission &&
+                now - pbPrev.at < FAST_ENTRY_GUARD_MS);
+            state.enterTry = { city: target.city, mission: target.mission, clamped: target.clamped, at: now };
+            if (sendEnterHurdle(g, snap, target)) {
+                rec.enterAt = now;
+                // Новая стадия — старый экземпляр боевой сцены больше не наш.
+                state.battleScene = null;
+                const started = !target.clamped && cfg.fast !== false && !state.enterErr &&
+                    !pbRecent && sendBattleStart(g, 0);
+                if (started) {
+                    state.stats.battles++;
+                    // Запоминаем «бой уже отправлен при входе»: боевая сцена
+                    // появится следующим тиком, и driveCombat не должен слать
+                    // второй BattleStart на тот же слой.
+                    state.pendingBattle = { mission: target.mission, at: now, groups: -1 };
+                } else if (!pbRecent) {
+                    state.pendingBattle = null;
+                }
+                // Для проверки «бой идёт, хоть сцену и не поймали».
+                rec.enterProgress = progress;
+                rec.startedAt = started ? now : 0;
+                rec.blindSince = 0;
+                addLog((started ? '[battle] вход в бой (пакет): ' : '[stage] вход в стадию (пакет): ') +
+                    (target.clamped ? 'предстадия ' + target.mission + ' → ' : '') +
+                    questLabel(snap) + suffix +
+                    ' · город ' + target.city + ', миссия ' + target.mission +
+                    ' · выносливость ' + vitalityText(vitalityOf(g)), 'action');
+            } else {
+                rec.enterAt = now;
+                addLog('[stage] нужен бой (не удалось отправить Enter_Hurdle): ' +
+                    questLabel(snap) + suffix, 'warn');
+            }
+            return;
+        }
+
+        // Город или неизвестная сцена: просим сервер перейти на карту мира,
+        // вместо того чтобы вести героя к выходу из города.
+        if (sendEnterWorldMap(g)) {
+            addLog('на карту мира (пакет): ' + questLabel(snap) + suffix +
+                ' · сцена ' + (scene || 'неизвестна'), 'action');
+        } else {
+            addLog('нужен бой (не удалось отправить Enter_WorldMap): ' + questLabel(snap) + suffix, 'warn');
+        }
+    }
+
+    // ------------------------------------------------------------------ трата стамины
+    // Ручной режим «Потратить стамину»: N раз пройти последнюю доступную
+    // стадию кампании. Один проход = полная зачистка = 1 выносливость (так же
+    // считает штатный авто-бой клиента: FMaxCount = CreditMilitaryOrders).
+    // Стадия фиксируется в момент Go (`Nodal.CurMissionID`, а если кампания
+    // уже пройдена — последняя засчитанная миссия), поэтому вся серия идёт
+    // по одной миссии. Если сервер не пускает в неё повторно (лимит входов),
+    // серия перецеливается на новую текущую стадию и продолжает трату.
+    function lastClearedMissionOf(g) {
+        try {
+            const stars = g.SLogicsCore.Nodal.FMissionStars;
+            const n = num(stars && stars.Count, 0);
+            let best = 0;
+            for (let i = 0; i < n; i++) {
+                const st = stars.GetStarByIndex(i);
+                const id = num(st && st.Identifier);
+                if (id > best && num(st.StarCount) > 0) best = id;
+            }
+            return best;
+        } catch { return 0; }
+    }
+
+    // Уровень стадии для гейта: клиент сравнивает GetMainLevel() с
+    // TBlockPoint.LevelCopy (для перерождённых — TransLevel).
+    function stageLevelOf(bp) {
+        try {
+            const v = num(bp && bp.LevelCopy);
+            if (v > 0) return v;
+        } catch { /* ignore */ }
+        try { return num(bp && bp.Level); } catch { return 0; }
+    }
+
+    function missionStarOf(g, mission) {
+        if (!(mission > 0)) return 0;
+        try {
+            const n = g.SLogicsCore.Nodal;
+            if (n && typeof n.GetMissionStarByID === 'function') {
+                return num(n.GetMissionStarByID(mission));
+            }
+        } catch { /* ignore */ }
+        try {
+            const st = g.SLogicsCore.Nodal.FMissionStars.GetStarById(mission);
+            return num(st && st.StarCount);
+        } catch { return 0; }
+    }
+
+    function blockPointBinOf(g) {
+        try {
+            const R = g.SResourcesCore && g.SResourcesCore.ResourceBin;
+            const D = g.CONST_DATEBASEVO;
+            if (!R || !D || D.RESOURCEID_BlockPoint == null) return null;
+            return R.GetBinsByResourceID(D.RESOURCEID_BlockPoint) || null;
+        } catch { return null; }
+    }
+
+    // Стадия цепочки, доступная по уровню. У BlockPoint есть только NextPoint,
+    // поэтому идём назад: ищем запись, у которой NextPoint === cur.
+    // Цепочка сквозная по городам (Gloomy Forest (5) → Tenchi Bridge (1)),
+    // поэтому Campaign НЕ фильтруем: у первой стадии нового города родитель
+    // лежит в прошлом городе. Иначе задание на стадию выше уровня героя
+    // (например, Tenchi Bridge (1) при герое 60) не давало найти ничего.
+    function reachableStageOf(g, campaign, mission, level) {
+        const bin = blockPointBinOf(g);
+        const seen = new Set();
+        let cur = mission;
+        for (let guard = 0; cur > 0 && guard < 500; guard++) {
+            if (seen.has(cur)) break;
+            seen.add(cur);
+            const bp = blockPointOf(g, cur);
+            if (!bp) return null;
+            if (!(level > 0) || stageLevelOf(bp) <= level) {
+                return { city: num(bp.Campaign) || campaign, mission: cur };
+            }
+            let prev = 0;
+            try {
+                const total = bin ? num(bin.Count, 0) : 0;
+                for (let i = 0; i < total; i++) {
+                    const p = bin.GetDatebaseByIndex(i);
+                    if (p && num(p.NextPoint) === cur && num(p.Identifier) !== cur) {
+                        prev = num(p.Identifier);
+                        // При нескольких родителях предпочитаем уже доступного.
+                        if (level > 0 && stageLevelOf(p) <= level) break;
+                    }
+                }
+            } catch { /* ignore */ }
+            if (!prev || prev === cur) return null;
+            cur = prev;
+        }
+        return null;
+    }
+
+    // Цель из заданий: если карта ещё не синхронизирована (CurMissionID = 0 и
+    // звёзд нет), берём стадию задания и отступаем по цепочке до доступной
+    // по уровню. Пример: задание на 15106017 (нужен 59), герой 58 → 15106016.
+    function questSpendTargetOf(g, level, diag) {
+        let best = null;
+        const list = (state.current || []).concat(state.available || []);
+        if (diag && !list.length) {
+            diag.push('заданий нет — примите задание или откройте карту мира');
+        }
+        for (const snap of list) {
+            const mission = num(snap && snap.campId);
+            if (!(mission > 0)) {
+                if (diag) diag.push(questLabel(snap) + ' → нет campId');
+                continue;
+            }
+            const bp = blockPointOf(g, mission);
+            if (!bp) {
+                if (diag) diag.push(questLabel(snap) + ' → ' + stageLabel(g, mission) +
+                    ', записи BlockPoint нет');
+                continue;
+            }
+            const campaign = num(bp.Campaign) || num(snap.cityId);
+            const target = reachableStageOf(g, campaign, mission, level);
+            if (!target) {
+                if (diag) diag.push(questLabel(snap) + ' → ' + stageLabel(g, mission) +
+                    ' (ур. ' + stageLevelOf(bp) + '), предыдущей доступной стадии нет');
+                continue;
+            }
+            const tbp = blockPointOf(g, target.mission);
+            if (diag) diag.push(questLabel(snap) + ' → ' + stageLabel(g, target.mission) +
+                ' (ур. ' + stageLevelOf(tbp) + ')');
+            // Приоритет: задание в работе и kill-задание; при равенстве —
+            // более дальняя стадия.
+            const score = (snap.state === STATE_TASKING ? 2 : 0) +
+                (snap.eventType === QUEST_EVENT_KILL_MONSTER ? 1 : 0);
+            if (!best || score > best.score ||
+                (score === best.score && target.mission > best.mission)) {
+                best = { city: target.city, mission: target.mission, score, source: 'quest' };
+            }
+        }
+        return best;
+    }
+
+    // Как клиент на карте мира: следующую стадию открываем только когда
+    // текущая уже зачищена (есть звезда) и уровень позволяет.
+    function advanceStageOf(g, mission, level) {
+        let cur = mission;
+        for (let guard = 0; cur > 0 && guard < 100; guard++) {
+            if (!(missionStarOf(g, cur) > 0)) break;
+            const bp = blockPointOf(g, cur);
+            const next = num(bp && bp.NextPoint);
+            if (!(next > 0) || next === cur) break;
+            const nbp = blockPointOf(g, next);
+            if (!nbp) break;
+            if (level > 0 && stageLevelOf(nbp) > level) break;
+            cur = next;
+        }
+        return cur;
+    }
+
+    function spendSourceText(source) {
+        if (source === 'stars') return 'по звёздам';
+        if (source === 'quest') return 'по заданию';
+        if (source === 'lastStar') return 'по прошлому проходу';
+        if (source === 'level') return 'по уровню героя';
+        return 'CurMissionID';
+    }
+
+    function spendTargetOf(g) {
+        // Свежий список заданий: цель может запрашиваться между тиками
+        // (кнопка Go, перецеливание серии), а при выключенном мастере это
+        // единственный источник цели, когда карта мира ещё не синхронизирована.
+        try {
+            const ch = characterOf(g);
+            if (ch) {
+                const quests = collectQuests(ch);
+                state.available = quests.available;
+                state.current = quests.current;
+                state.availableCount = quests.available.length;
+                state.currentCount = quests.current.length;
+                state.hasData = state.availableCount + state.currentCount > 0;
+            }
+        } catch { /* ignore */ }
+        const level = charLevelOf(g, null);
+        // Почему цель выбрана (или не выбрана) — для журнала.
+        const diag = [];
+        let mission = 0;
+        let city = 0;
+        let source = '';
+        // 1. Текущая миссия клиента (после синка карты она уже сдвинута вперёд).
+        const cur = curMissionId(g);
+        if (cur > 0 && blockPointOf(g, cur)) { mission = cur; source = 'cur'; }
+        else if (cur > 0) diag.push('CurMissionID=' + cur + ' — нет записи BlockPoint');
+        // 2. Последняя засчитанная миссия: Nodal ещё пуст, но звёзды уже есть.
+        if (!mission) {
+            const star = lastClearedMissionOf(g);
+            if (star > 0 && blockPointOf(g, star)) { mission = star; source = 'stars'; }
+            else if (star > 0) diag.push('звезда #' + star + ' — нет записи BlockPoint');
+        }
+        // 3. Задания: надёжный путь, когда карта ещё ни разу не открывалась.
+        if (!mission) {
+            const q = questSpendTargetOf(g, level, diag);
+            if (q) { mission = q.mission; city = q.city; source = q.source; }
+        }
+        // 4. Последняя засчитанная в этой сессии.
+        if (!mission) {
+            const last = num(state.lastStar && state.lastStar.mission);
+            if (last > 0 && blockPointOf(g, last)) { mission = last; source = 'lastStar'; }
+        }
+        if (!mission) return { city: 0, mission: 0, source: '', diag };
+        // Текущая/последняя стадия может быть выше уровня героя (задание
+        // выдано заранее): сервер такую не пустит. Отступаем по цепочке
+        // кампании до ближайшей доступной по уровню стадии — как в клиенте,
+        // где карта блокирует стадии выше GetMainLevel().
+        const startBp = blockPointOf(g, mission);
+        if (level > 0 && startBp && stageLevelOf(startBp) > level) {
+            const lower = reachableStageOf(g, num(startBp.Campaign), mission, level);
+            if (lower) {
+                diag.push('#' + mission + ' выше уровня ' + level +
+                    ' → ' + stageLabel(g, lower.mission));
+                mission = lower.mission;
+                city = lower.city;
+                source = 'level';
+            } else {
+                diag.push('#' + mission + ' выше уровня ' + level + ' — предыдущей стадии нет');
+            }
+        }
+        mission = advanceStageOf(g, mission, level);
+        const bp = blockPointOf(g, mission);
+        return {
+            city: num(bp && bp.Campaign) || city,
+            mission,
+            source: spendSourceText(source),
+            diag,
+        };
+    }
+
+    function startSpend(g, amount) {
+        const s = state.spend;
+        if (s.active) return false;
+        const vit = vitalityOf(g);
+        let n = Math.max(1, Math.min(9999, Math.round(num(amount, 1))));
+        if (vit && vit.total > 0 && n > vit.total) {
+            addLog('[spend] запрошено ' + n + ', есть ' + vit.total +
+                ': уменьшаю до ' + vit.total, 'warn');
+            n = vit.total;
+        }
+        if (vit && vit.total <= 0) {
+            s.resultKey = 'spend.noVitality';
+            s.resultVars = { done: 0, total: 0 };
+            addLog('[spend] выносливость 0 — тратить нечего', 'warn');
+            updatePanel();
+            return false;
+        }
+        const target = spendTargetOf(g);
+        if (!target.mission || !target.city) {
+            s.resultKey = 'spend.noStage';
+            s.resultVars = null;
+            addLog('[spend] нет доступной стадии: CurMissionID=' + curMissionId(g) +
+                ' · уровень=' + charLevelOf(g, null) +
+                ' · заданий ' + ((state.current || []).length + (state.available || []).length) +
+                ' (в работе ' + (state.current || []).length +
+                ', доступно ' + (state.available || []).length + ')', 'warn');
+            for (const line of (target.diag || []).slice(0, 4)) {
+                addLog('[spend]   ' + line, 'warn');
+            }
+            updatePanel();
+            return false;
+        }
+        Object.assign(s, {
+            active: true, total: n, done: 0, city: target.city, mission: target.mission,
+            at: 0, enterAt: 0, battleAt: 0, groups: -1, groupsAt: 0,
+            entryChecked: false, entrySeenAt: 0,
+            fought: false, layerFails: 0, layerSince: 0,
+            counted: false, endedAt: 0, startedAt: Date.now(), worldAt: 0,
+            errCode: 0, errTries: 0, resultKey: '', resultVars: null,
+        });
+        // Чистый лист: старая ошибка входа/сцены и «стадия пройдена» не
+        // должны блокировать или засчитать первую стадию новой серии.
+        state.enterErr = null;
+        state.enterTry = null;
+        state.noScene = null;
+        state.pendingBattle = null;
+        state.clearedAt = 0;
+        state.clearedCooldownUntil = 0;
+        state.battleIdleSince = 0;
+        state.returnAt = 0;
+        state.escapeAt = 0;
+        state.spendExitAt = 0;
+        state.spendExitNext = 0;
+        state.fightAt = 0;
+        state.lastStar = null;
+        // Прошлый серверный отказ «нет ордеров» не должен глушить новую серию:
+        // если выносливость реально 0, выше уже вернулись, а новый отказ
+        // сервер выставит заново.
+        state.noVitality = null;
+        addLog('[spend] старт: ' + stageLabel(g, target.mission) + ' · город ' + target.city +
+            ' · ' + target.source + ' × ' + n + ' · выносливость ' + vitalityText(vit), 'action');
+        for (const line of (target.diag || []).slice(0, 3)) {
+            addLog('[spend]   цель: ' + line, 'info');
+        }
+        updatePanel();
+        return true;
+    }
+
+    function finishSpend(g, kind, vars, returnReason) {
+        const s = state.spend;
+        if (!s.active) return;
+        s.active = false;
+        s.endedAt = Date.now();
+        s.resultKey = kind || (s.done >= s.total ? 'spend.done' : 'spend.stopped');
+        s.resultVars = Object.assign({ done: s.done, total: s.total }, vars || {});
+        const ok = s.done >= s.total;
+        addLog('[spend] ' + trKey(s.resultKey, s.resultVars, 'ru') +
+            ' · выносливость ' + vitalityText(vitalityOf(g)), ok ? 'ok' : 'warn');
+        // После серии не оставляем героя на карте мира/в бою.
+        const scene = g ? sceneOf(g) : '';
+        if (scene === 'battle') {
+            forceReturnToTown(g, returnReason || 'трата стамины завершена');
+        } else if (scene !== 'town') {
+            if (sendEnterTown(g)) { state.returnAt = Date.now(); resetPassFlag(); }
+        } else {
+            state.clearedAt = 0;
+            state.clearedCooldownUntil = 0;
+            state.returnAt = 0;
+            state.escapeAt = 0;
+        }
+        updatePanel();
+    }
+
+    // Обязательное условие ручной серии «Потратить стамину»: на входе в стадию
+    // должно быть ровно 3 группы (Monsters Left: 3). Если сцена показывает
+    // другое число или за отведённое время так и не отдала его, проход не
+    // тратим: уведомляем в панели, выходим в город и выключаем автоматику.
+    function abortSpendBadGroups(g, groups) {
+        const s = state.spend;
+        if (!s.active) return false;
+        const got = groups >= 0 ? groups : '?';
+        const why = 'Monsters Left ' + got + ' вместо ' + SPEND_REQUIRED_GROUPS;
+        finishSpend(g, 'spend.groupsNotThree',
+            { groups: got, mission: s.mission }, why);
+        // Даже если аварийный Enter_Town не ушёл (окно награды/недавний
+        // выход), доводим возврат в город сторожевым циклом, пока не выключим
+        // автоматику окончательно.
+        state.spendExitAt = Date.now();
+        state.spendExitNext = Date.now() + COMBAT_RETRY_MS;
+        applyMaster(false, why);
+        setStatus('пауза', why, {
+            statusKey: 'status.paused',
+            reasonKey: 'reason.badGroups',
+            reasonVars: { groups: got, expected: SPEND_REQUIRED_GROUPS },
+        });
+        updatePanel();
+        return true;
+    }
+
+    function stopSpend() {
+        const s = state.spend;
+        if (!s.active) return false;
+        addLog('[spend] остановлено вручную: ' + s.done + '/' + s.total, 'warn');
+        finishSpend(getGame(), 'spend.stopped', { done: s.done, total: s.total });
+        return true;
+    }
+
+    // Засчитать один проход. Возвращает false, если сервер засчитал чужую
+    // миссию: серию прекращаем, чтобы не потратить остаток не туда.
+    function countSpendClear(g) {
+        const s = state.spend;
+        if (!s.active || s.counted) return false;
+        const last = state.lastStar;
+        // Сверяем миссию только по «свежему» SC_StarInfo этого захода: запись,
+        // оставшаяся от прошлого прохода (или до перецеливания), не должна
+        // обрывать серию, если зачистку поймали по сцене (FIsPass).
+        const at = num(last && last.at);
+        const fresh = s.enterAt > 0 && at >= s.enterAt;
+        if (fresh && num(last.mission) > 0 && num(last.mission) !== s.mission) {
+            finishSpend(g, 'spend.wrongMission', { stage: stageLabel(g, num(last.mission)) });
+            return false;
+        }
+        s.counted = true;
+        s.done++;
+        addLog('[spend] стадия ' + stageLabel(g, s.mission) + ' пройдена: ' + s.done + '/' + s.total +
+            (s.done < s.total ? ' · осталось ' + (s.total - s.done) : '') +
+            ' · выносливость ' + vitalityText(vitalityOf(g)), 'ok');
+        return true;
+    }
+
+    function driveSpendReturnHome(g, scene, now) {
+        if (scene === 'town') return;
+        // Сначала забираем награду стадии: Enter_Town до ReceiveChest сервер
+        // принял бы за «стадия оставлена», и карточка пропала бы.
+        if (rewardBusy(now)) return;
+        if (now - state.returnAt < combatPeriodMs()) return;
+        if (sendEnterTown(g)) {
+            state.returnAt = now;
+            resetPassFlag();
+            addLog('[spend] в город', 'action');
+        }
+    }
+
+    // Сторожевой выход в город после принудительной остановки серии (например,
+    // на входе не 3 группы). Работает даже с уже выключенной автоматикой, пока
+    // сцена не станет городом; сдаётся через минуту, чтобы не крутить пакет.
+    function driveSpendExit(g, scene, now) {
+        const started = state.spendExitAt;
+        if (!started) return;
+        if (scene === 'town') {
+            state.spendExitAt = 0;
+            state.spendExitNext = 0;
+            return;
+        }
+        if (now - started > 60000) {
+            state.spendExitAt = 0;
+            state.spendExitNext = 0;
+            addLog('[spend] автоматический выход в город не удался', 'warn');
+            return;
+        }
+        if (rewardBusy(now)) {
+            state.spendExitNext = now + COMBAT_RETRY_MS;
+            return;
+        }
+        if (now - state.escapeAt < ESCAPE_GRACE_MS) {
+            state.spendExitNext = state.escapeAt + ESCAPE_GRACE_MS;
+            return;
+        }
+        if (now < state.spendExitNext) return;
+        state.spendExitNext = now + COMBAT_RETRY_MS;
+        if (sendEnterTown(g)) {
+            state.escapeAt = now;
+            state.returnAt = now;
+            resetPassFlag();
+            addLog('[spend] выход в город после проверки Monsters Left', 'action');
+        }
+    }
+
+    // Стадия больше не пришлёт SC_StarInfo (повторный заход в уже зачищенную
+    // стадию/последний слой без следующего). Если в этом заходе реально был
+    // бой, проход засчитывается и серия уходит в город; иначе серия не может
+    // двигаться — завершаем её, чтобы не крутить вход в пустую сцену.
+    function finishSpendPass(g, scene, now, why) {
+        const s = state.spend;
+        if (!s.active) return;
+        if (!s.fought) {
+            addLog('[spend] ' + why + ': боя не было — серия завершена', 'warn');
+            finishSpend(g, 'spend.stopped', { done: s.done, total: s.total });
+            return;
+        }
+        addLog('[spend] ' + why + ': засчитываю проход и выхожу в город', 'warn');
+        markStageCleared(why);
+        if (!s.counted) countSpendClear(g);
+        if (!s.active) return;
+        driveSpendReturnHome(g, scene, now);
+    }
+
+    // новая цель сразу проверялась с чистого листа.
+    function applySpendTarget(s, target) {
+        s.mission = target.mission;
+        s.city = target.city;
+        s.enterAt = 0;
+        s.at = 0;
+        s.errCode = 0;
+        s.errTries = 0;
+        s.entryChecked = false;
+        s.entrySeenAt = 0;
+        state.enterErr = null;
+        state.noScene = null;
+    }
+
+    // Повторный вход в зафиксированную миссию закрыт (лимит входов/сброс):
+    // берём следующую доступную стадию и продолжаем ту же серию. Цель считается
+    // тем же способом, что и при старте, поэтому работает и когда карта мира
+    // ещё не синхронизирована (CurMissionID = 0).
+    function retargetSpend(g) {
+        const s = state.spend;
+        const target = spendTargetOf(g);
+        if (!(target.mission > 0) || !(target.city > 0)) {
+            detail('spend-retarget-fail', '[spend] некуда перецеливаться: ' +
+                ((target.diag || []).join(' · ') || 'нет данных'), 'warn', 5000);
+            return false;
+        }
+        if (target.mission === s.mission && target.city === s.city) {
+            detail('spend-retarget-same', '[spend] перецеливание: та же стадия ' +
+                stageLabel(g, s.mission) + ' — других доступных нет', 'warn', 5000);
+            return false;
+        }
+        addLog('[spend] стадия ' + stageLabel(g, s.mission) + ' не пускает: перецеливаюсь на ' +
+            stageLabel(g, target.mission) + ' · город ' + target.city + ' · ' + target.source, 'warn');
+        applySpendTarget(s, target);
+        return true;
+    }
+
+    function driveSpend(g, scene) {
+        const s = state.spend;
+        if (!s.active) return;
+        const now = Date.now();
+
+        // SC_StarInfo/сцена уже подтвердили зачистку. Считаем ровно один раз,
+        // в какой бы сцене ни оказались, и уходим в город: между проходами
+        // нужен чистый сброс флагов стадии.
+        if (state.clearedAt && !s.counted) {
+            if (!countSpendClear(g)) return;
+            if (!s.active) return;
+            if (scene !== 'town') {
+                driveSpendReturnHome(g, scene, now);
+                return;
+            }
+        }
+
+        // Серия закончена: сначала выходим в город, потом снимаем флаг.
+        if (s.done >= s.total) {
+            if (scene === 'town' || !scene) { finishSpend(g, 'spend.done'); return; }
+            driveSpendReturnHome(g, scene, now);
+            return;
+        }
+
+        const vit = vitalityOf(g);
+        if (vit && vit.total <= 0) { finishSpend(g, 'spend.noVitality'); return; }
+        if (state.noVitality) { finishSpend(g, 'spend.noVitalityServer'); return; }
+
+        // Нажали Go не в городе: сначала вернуться, чтобы серия началась
+        // с чистого входа в нужную стадию (цикл ещё не запускался).
+        if (scene !== 'town' && !s.worldAt) {
+            driveSpendReturnHome(g, scene, now);
+            return;
+        }
+
+        // В городе после каждого прохода: снимаем защиту от повторного
+        // «стадия пройдена» и просим карту мира.
+        if (scene === 'town') {
+            s.counted = false;
+            state.clearedAt = 0;
+            state.clearedCooldownUntil = 0;
+            state.enterErr = null;
+            state.enterTry = null;
+            state.pendingBattle = null;
+            state.fightAt = 0;
+            state.escapeAt = 0;
+            state.returnAt = 0;
+            if (now - s.at < combatPeriodMs()) return;
+            s.at = now;
+            s.worldAt = now;
+            if (!sendEnterWorldMap(g)) {
+                detail('spend-world-fail', '[spend] не удалось отправить Enter_WorldMap', 'warn', 8000);
+            }
+            return;
+        }
+
+        if (scene === 'world') {
+            // Ошибки входа и «сцена не поймана» держат паузу, чтобы не
+            // крутить вход/выход и не жечь выносливость.
+            const err = state.enterErr;
+            if (err && num(err.mission) === s.mission && now - num(err.at) < HURDLE_FAIL_MS) {
+                detail('spend-enter-wait', '[spend] вход в стадию ' + stageLabel(g, s.mission) +
+                    ' на паузе после кода ' + num(err.code) + ': ещё ' +
+                    Math.ceil((HURDLE_FAIL_MS - (now - num(err.at))) / 1000) + ' с', 'warn', 5000);
+                return;
+            }
+            if (err && num(err.mission) === s.mission) {
+                const code = num(err.code);
+                if (s.errCode === code) s.errTries++; else { s.errCode = code; s.errTries = 1; }
+                // Повторный вход в эту миссию закрыт: перецеливаемся на
+                // текущую и продолжаем, иначе один Go тратил бы 1 единицу.
+                if (s.errTries >= 2 && retargetSpend(g)) return;
+                if (s.errTries >= 3) {
+                    finishSpend(g, 'spend.enterFailed', { stage: stageLabel(g, s.mission), code });
+                    return;
+                }
+            }
+            const ns = state.noScene;
+            if (ns && num(ns.mission) === s.mission && now - num(ns.at) < NO_SCENE_BACKOFF_MS) return;
+            if (s.enterAt && now - s.enterAt < Math.max(3000, STAGE_SETTLE_MS)) return;
+            if (now - s.at < combatPeriodMs()) return;
+            s.at = now;
+            state.enterTry = { city: s.city, mission: s.mission, clamped: false, at: now };
+            if (sendEnterHurdle(g, null, { city: s.city, mission: s.mission })) {
+                s.enterAt = now;
+                s.errCode = 0;
+                s.errTries = 0;
+                state.battleScene = null;
+                s.groups = -1;
+                s.groupsAt = now;
+                s.entryChecked = false;
+                s.entrySeenAt = 0;
+                s.fought = false;
+                s.layerFails = 0;
+                s.layerSince = 0;
+                addLog('[spend] вход в стадию ' + stageLabel(g, s.mission) + ' · город ' + s.city +
+                    ' · проход ' + (s.done + 1) + '/' + s.total +
+                    ' · выносливость ' + vitalityText(vit), 'action');
+            } else {
+                detail('spend-enter-fail', '[spend] не удалось отправить Enter_Hurdle', 'warn', 8000);
+            }
+            return;
+        }
+
+        if (scene === 'battle') {
+            const battle = state.battleScene;
+            let groups = -1, pass = false, rawPass = false, door = false, mission = 0;
+            const shown = (o) => !!(o && (o.Visible || o.visible));
+            try {
+                if (battle) {
+                    if (battle.FGroupMonsterVect != null) groups = num(battle.FGroupMonsterVect.length, -1);
+                    rawPass = !!battle.FIsPass;
+                    pass = rawPass || shown(battle.FPassNodalWindow);
+                    door = shown(battle.FPassDoor);
+                    mission = sceneMissionOf(battle);
+                }
+            } catch { /* ignore */ }
+
+            // Сервер открыл другую стадию (устаревшая сцена/чужой переход):
+            // не жжём проход не туда, а сразу выходим и перецеливаемся.
+            if (mission > 0 && mission !== s.mission) {
+                const bp = blockPointOf(g, mission);
+                const city = num(bp && bp.Campaign);
+                if (city > 0) {
+                    addLog('[spend] открыта миссия ' + stageLabel(g, mission) + ', нужна ' +
+                        stageLabel(g, s.mission) + ': перецеливаюсь на открытую ' +
+                        stageLabel(g, mission) + ' · город ' + city, 'warn');
+                    applySpendTarget(s, { mission, city });
+                } else if (!retargetSpend(g)) {
+                    finishSpend(g, 'spend.wrongMission', { stage: stageLabel(g, mission) });
+                }
+                forceReturnToTown(g, 'трата стамины: чужая миссия');
+                return;
+            }
+
+            // Протухший FIsPass от прошлой стадии: пока в слое есть монстры,
+            // стадия точно не пройдена.
+            if (groups > 0 && pass) {
+                try {
+                    if (battle.FIsPass) battle.FIsPass = false;
+                    if (battle.FPassNodalWindow) battle.FPassNodalWindow.visible = false;
+                } catch { /* ignore */ }
+                rawPass = false;
+                pass = false;
+            }
+
+            // Обязательное условие серии «Потратить стамину»: на входе в
+            // стадию должно быть ровно 3 группы (Monsters Left: 3). Проверяем
+            // один раз за заход, чтобы волны 3 → 2 → 1 не считались ошибкой.
+            if (battle && !s.entryChecked) {
+                if (!s.entrySeenAt) s.entrySeenAt = now;
+                const expectedGroups = SPEND_REQUIRED_GROUPS;
+                if (groups === expectedGroups) {
+                    s.entryChecked = true;
+                    detail('spend-entry-groups', '[spend] вход подтверждён: Monsters Left ' +
+                        groups + ' — условие выполнено', 'ok');
+                } else if (groups > 0 || now - s.entrySeenAt >= Math.max(3000, STAGE_SETTLE_MS)) {
+                    abortSpendBadGroups(g, groups);
+                    return;
+                } else {
+                    detail('spend-entry-wait', '[spend] жду Monsters Left для проверки входа: ' +
+                        (groups < 0 ? 'сцена ещё не отдала число' : 'текущее ' + groups), 'info', 5000);
+                    return;
+                }
+            }
+
+            // Зачистка уже посчитана/подтверждена: просто уходим в город.
+            if (state.clearedAt) {
+                driveSpendReturnHome(g, scene, now);
+                return;
+            }
+
+            if (pass && groups === 0) {
+                if (markStageCleared('трата стамины: сцена пройдена')) {
+                    countSpendClear(g);
+                }
+                if (!s.active) return;
+                driveSpendReturnHome(g, scene, now);
+                return;
+            }
+
+            if (!battle) {
+                // Сцену не поймали: вслепую не воюем. Даём время, затем
+                // выходим в город и помечаем миссию, чтобы не крутиться.
+                if (!s.groupsAt) s.groupsAt = now;
+                if (now - s.groupsAt >= BLIND_RECOVER_MS) {
+                    state.noScene = { at: now, mission: s.mission };
+                    addLog('[spend] боевая сцена не поймана: выход в город без боя', 'warn');
+                    s.groupsAt = now;
+                    forceReturnToTown(g, 'трата стамины: сцена не поймана');
+                }
+                return;
+            }
+            if (!s.groupsAt) s.groupsAt = now;
+
+            if (groups > 0) {
+                // Волна сменилась: сервер снял группу с площадки после боя
+                // (TurnBackBattleScene → FGroupMonsterVect.shift), значит
+                // предыдущий бой закончился. Это новая волна той же стадии:
+                // разрешаем BattleStart сразу, не дожидаясь FIGHT_GUARD_MS,
+                // иначе оставшиеся волны (Monsters Left 2 → 1) так и стоят.
+                if (groups !== s.groups) {
+                    if (s.groups > 0) {
+                        addLog('[spend] волна зачищена: осталось групп ' + groups +
+                            ' · стадия ' + stageLabel(g, s.mission), 'info');
+                    }
+                    s.groups = groups;
+                    s.groupsAt = now;
+                    s.battleAt = 0;
+                    s.layerFails = 0;
+                    s.layerSince = 0;
+                }
+                // Бой уже подтверждён сервером и та же волна ещё стоит — новый
+                // BattleStart не нужен: на один kill уходила бы лишняя единица.
+                if (state.fightAt && now - state.fightAt < FIGHT_GUARD_MS &&
+                    (state.fightGroups < 0 || state.fightGroups === groups)) {
+                    return;
+                }
+                const pb = state.pendingBattle;
+                if (pb && pb.mission === s.mission && now - pb.at < BATTLE_RESEND_MS) return;
+                if (now - s.battleAt < BATTLE_RESEND_MS) return;
+                s.battleAt = now;
+                if (sendBattleStart(g, 0)) {
+                    state.pendingBattle = null;
+                    state.stats.battles++;
+                    s.fought = true;
+                    addLog('[spend] бой: стадия ' + stageLabel(g, s.mission) + ', групп ' + groups +
+                        ' · выносливость ' + vitalityText(vitalityOf(g)), 'action');
+                }
+                return;
+            }
+
+            // Монстров нет: ждём дверь и просим следующий слой.
+            if (groups !== s.groups) {
+                s.groups = groups;
+                s.groupsAt = now;
+                s.battleAt = 0;
+                s.layerSince = now;
+                s.layerFails = 0;
+                // Слой опустел: подтверждение прошлого боя больше не защищает
+                // первый бой следующего слоя (там снова группы монстров).
+                state.fightAt = 0;
+                state.pendingBattle = null;
+            }
+            if (!door) {
+                // Дверь не появилась. Даём клиенту дорисовать сцену после
+                // последнего боя, затем считаем стадию пройденной и уходим,
+                // а не висим на «Monsters Left:0».
+                if (now - s.groupsAt < Math.max(STAGE_SETTLE_MS * 2, 6000)) return;
+                finishSpendPass(g, scene, now, 'слой без монстров и без двери');
+                return;
+            }
+            // Сервер уже отказал в следующем слое: слоёв больше нет (так
+            // бывает при повторном заходе в уже зачищенную стадию — StarInfo
+            // не приходит, а дверь ведёт в никуда). Засчитываем проход.
+            if (num(s.layerFails) >= 2) {
+                finishSpendPass(g, scene, now, 'следующего слоя нет');
+                return;
+            }
+            if (now - s.at >= LAYER_RETRY_MS) {
+                s.at = now;
+                if (sendEnterNextLayer(g)) {
+                    state.stats.layers++;
+                    addLog('[spend] следующий слой: стадия ' + stageLabel(g, s.mission), 'action');
+                }
+            }
+            // Страховка, если сервер вообще молчит на запрос слоя.
+            if (s.layerSince && now - s.layerSince >= STALL_ESCAPE_MS) {
+                finishSpendPass(g, scene, now, 'слой не открылся');
+            }
+            return;
+        }
+
+        // Неизвестная сцена — просим карту мира/город.
+        if (now - s.at >= combatPeriodMs()) {
+            s.at = now;
+            if (!sendEnterWorldMap(g)) sendEnterTown(g);
+        }
+    }
+
+    // Приём/сдача задания. Сначала отправляем штатный пакет (в игре кнопка
+    // работает именно так, когда персонаж уже у NPC). В обычном режиме, если
+    // задание не ушло из списка за ACTION_RETRY_MS, сервер, скорее всего,
+    // требует близости NPC — переходим к навигации «Go!», как это делает клиент
+    // в HandleCanAccpetTaskClick. В мгновенном (`cfg.instant`) — не ходим:
+    // только повторяем пакет, а после отказа сервера выдерживаем паузу.
+    // `force` — ручная кнопка «Принять/Сдать все».
+    function driveQuest(g, snap, action, prefix, force) {
+        const now = Date.now();
+        const key = prefix + snap.id;
+        const rec = state.pending.get(key);
+        const verb = action === ACTION_COMPLETE ? 'сдать' : 'принять';
+        const instant = !!cfg.instant;
+        const searching = !!(g.SLogicsCore && g.SLogicsCore.AutoSearching);
+
+        // Ни приём, ни ручная кнопка не берут задание выше уровня персонажа:
+        // клиент в этом случае показывает «Cannot receive», а сервер всё
+        // равно откажет. Проверка стоит здесь, чтобы её нельзя было обойти
+        // вызовом driveQuest напрямую (API/тесты/будущие кнопки).
+        if (action === ACTION_ACCEPT) {
+            const charLevel = charLevelOf(g);
+            if (levelBlocked(snap, charLevel)) {
+                detail('lvl-gate:' + snap.id, '[gate] ' + questLabel(snap) +
+                    ' не принято: нужен уровень ' + snap.level +
+                    ', персонаж ' + charLevel, 'warn', 60000);
+                return;
+            }
+        }
+
+        // Нет отметки (или ручная кнопка) — сразу шлём штатный пакет.
+        if (force || !rec) {
+            if (sendQuestAction(g, action, snap.id)) {
+                state.pending.set(key, { at: now, stage: 'packet', tries: 1 });
+                addLog((instant ? 'мгновенно ' : '') + verb + ': ' + questLabel(snap), 'action');
+            }
+            return;
+        }
+
+        if (instant) {
+            // Никакой ходьбы: только повтор запроса. После отказа сервера
+            // (ResultCode != 0) — длинная пауза, чтобы не спамить.
+            const wait = rec.fail ? INSTANT_FAIL_MS : INSTANT_RETRY_MS;
+            if (now - rec.at < wait) return;
+            if (sendQuestAction(g, action, snap.id)) {
+                rec.fail = 0;
+                rec.at = now;
+                rec.tries = (rec.tries || 1) + 1;
+                addLog('повтор ' + verb + ' (мгновенно): ' + questLabel(snap), 'action');
+            }
+            return;
+        }
+
+        if (rec.stage === 'packet') {
+            // Пакет не убрал задание за TTL — сервер ждёт близости NPC, идём к нему.
+            if (now - rec.at > ACTION_RETRY_MS) {
+                if (goQuest(g, snap.q)) {
+                    state.pending.set(key, { at: now, stage: 'nav' });
+                    addLog(verb + ' → к NPC: ' + questLabel(snap), 'action');
+                }
+            }
+            return;
+        }
+
+        // stage === 'nav': пока идём — только следим, чтобы навигация не встала.
+        if (searching) {
+            if (now - rec.at > GO_RETRY_MS) {
+                if (goQuest(g, snap.q)) {
+                    rec.at = now;
+                    addLog('к NPC (повтор): ' + questLabel(snap));
+                }
+            }
+            return;
+        }
+
+        // Дошли до NPC (навигация встала) — пробуем пакет ещё раз.
+        if (now - rec.at > ACTION_RETRY_MS) {
+            if (sendQuestAction(g, action, snap.id)) {
+                state.pending.set(key, { at: now, stage: 'packet' });
+                addLog('у NPC, ' + verb + ': ' + questLabel(snap));
+            } else {
+                rec.at = now;
+            }
+        }
+    }
+
+    function questStateLabel(value) {
+        switch (num(value, -1)) {
+        case STATE_ACCEPT: return 'доступно';
+        case STATE_TASKING: return 'в работе';
+        case STATE_TASKBACK: return 'к сдаче';
+        case STATE_ALREADYBACK: return 'завершено';
+        default: return '?';
+        }
+    }
+
+    // ------------------------------------------------------------------ цикл
+    function evaluateTick(g, opts) {
+        const now = Date.now();
+        const manual = (opts && opts.manual) || '';
+        if (!g) { setStatus('ожидание игры', '', { statusKey: 'status.waitingGame' }); return; }
+        ensurePatched(g);
+        syncBattleSkip();
+        // Окно итога боя: в кампании клиент ждёт Confirm, без него не
+        // снимается убитая группа и не начинается следующая волна.
+        confirmBattleResult();
+        // Окно награды (три карточки): выбираем и закрываем сами, иначе серия
+        // стамины уходит в следующую стадию, не забрав награду.
+        autoPickReward(g);
+
+        const ch = characterOf(g);
+        if (!ch) { setStatus('ожидание персонажа', '', { statusKey: 'status.waitingChar' }); return; }
+
+        const quests = collectQuests(ch);
+        state.available = quests.available;
+        state.current = quests.current;
+        state.availableCount = quests.available.length;
+        state.currentCount = quests.current.length;
+        state.hasData = state.availableCount + state.currentCount > 0;
+
+        // Забываем отметки о заданиях, которых больше нет в списках (сервер их
+        // принял/сдал). Записи по актуальным заданиям живут, пока задание не
+        // уйдёт из списка — так работает переход «пакет → навигация к NPC».
+        try {
+            const active = new Set();
+            for (const snap of state.available) active.add('a:' + snap.id);
+            for (const snap of state.current) active.add('c:' + snap.id);
+            for (const key of state.pending.keys()) {
+                if (!active.has(key)) state.pending.delete(key);
+            }
+            for (const id of state.combat.keys()) {
+                if (!active.has('c:' + id)) state.combat.delete(id);
+            }
+        } catch { /* ignore */ }
+
+        const autoOn = !!cfg.master;
+        const verbose = autoOn || !!manual;
+        const charLevel = charLevelOf(g, ch);
+        if (charLevel > 0) state.charLevel = charLevel;
+        const scene = sceneOf(g);
+        const vitNow = vitalityOf(g);
+        trackVitality(vitNow);
+        // Принудительно остановленная серия стамины может оставить героя в
+        // бою: доводим выход в город, даже когда автоматика уже выключена.
+        if (state.spendExitAt) driveSpendExit(g, scene, now);
+        // Подробная картина тика: сцена, открытая миссия, авто-поиск пути.
+        // Ключи в формате key=value — по ним ИИ/диагностика находит проблему
+        // без догадок: сцена, миссия, уровень персонажа и остаток выносливости.
+        let pos = -1;
+        try { pos = num(g.SLogicsCore.Character.RoleSencePosition, -1); } catch { /* ignore */ }
+        detail('scene', '[scene] сцена=' + (scene || 'unknown') + ' pos=' + pos +
+            ' mission=' + curMissionId(g) + ' autoSearch=' +
+            (g.SLogicsCore && g.SLogicsCore.AutoSearching ? '1' : '0') +
+            ' level=' + (charLevel || '?') +
+            ' выносливость=' + vitalityText(vitNow));
+        // Список заданий пишем при изменении состава/состояния/прогресса.
+        detail('list-current', 'текущие (' + state.currentCount + '): ' +
+            (state.current.map(snapDigest).join(' | ') || '—'));
+        detail('list-available', 'доступные (' + state.availableCount + '): ' +
+            (state.available.map(snapDigest).join(' | ') || '—'));
+        if (state.enterErr) {
+            detail('enter-err', 'последний отказ входа: миссия ' + num(state.enterErr.mission) +
+                ', код ' + num(state.enterErr.code) +
+                ', ' + Math.ceil((now - num(state.enterErr.at)) / 1000) + ' с назад', 'warn', 8000);
+        }
+        // Ручная «трата стамины» полностью перехватывает управление: пока
+        // серия активна, авто-квесты не трогают сцену, иначе два драйвера
+        // начнут спорить за один бой и жечь выносливость дважды.
+        if (state.spend.active) {
+            driveSpend(g, scene);
+            const s = state.spend;
+            if (s.active) {
+                setStatus('трата стамины', stageLabel(g, s.mission) + ': ' + s.done + '/' + s.total, {
+                    statusKey: 'status.spending',
+                    reasonKey: 'reason.spend',
+                    reasonVars: { stage: stageLabel(g, s.mission), done: s.done, total: s.total },
+                });
+            }
+            if (manual) addLog('ручная команда: ' + manual, 'action');
+            return;
+        }
+        // Хвост серии стамины: выход в город мог быть отложен ради карточки
+        // награды. Докручиваем его и при выключенной автоматике, иначе герой
+        // остался бы на экране пройденной стадии.
+        if (num(state.spend.endedAt) > 0 && now - num(state.spend.endedAt) < 15000 &&
+            scene === 'battle' && !rewardBusy(now)) {
+            driveSpendReturnHome(g, scene, now);
+        }
+        // Если стадия пройдена — сначала возвращаемся в город, и только потом
+        // трогаем задания. Приём/сдача вне города (бой/карта мира) блокируются,
+        // чтобы не спорить с боевой сценой; ручные кнопки работают всегда.
+        const returning = driveReturnHome(g, scene, quests);
+        const inTown = !scene || scene === 'town';
+        const allowQuests = !!manual || (inTown && !returning);
+        const canAccept = allowQuests && (manual === 'accept' || (autoOn && cfg.autoAccept));
+        const canComplete = allowQuests && (manual === 'complete' || (autoOn && cfg.autoComplete));
+        const canGo = allowQuests && (manual === 'go' || (autoOn && cfg.autoGo));
+
+        // 1. Разбираем текущие задания по типу и прогрессу.
+        //    Готовые к сдаче (STATE_TASKBACK) — сдаём.
+        //    Kill-задания с недобитым прогрессом — сначала бой, без сдачи.
+        //    Остальные активные — только «мгновенная» сдача, если сервер это
+        //    разрешает; иначе их ведёт шаг 3.
+        const fightTargets = [];
+        for (const snap of state.current) {
+            if (snap.state === STATE_TASKBACK) {
+                if (verbose) {
+                    detail('dec:' + snap.id, '[quest] ' + questLabel(snap) +
+                        ': state=' + snap.state + ' (к сдаче) → complete', 'info', 20000);
+                }
+                if (canComplete) driveQuest(g, snap, ACTION_COMPLETE, 'c:', manual === 'complete');
+                continue;
+            }
+            if (snap.state !== STATE_TASKING) continue;
+            const decision = decideQuest(snap);
+            if (decision === 'fight') {
+                const target = stageTargetOf(g, snap);
+                const need = killRemaining(snap);
+                if (verbose) {
+                    detail('dec:' + snap.id, '[quest] ' + questLabel(snap) +
+                        ': state=' + snap.state + ' event=' + snap.eventType +
+                        ' kill=' + (questProgress(snap) || '?') +
+                        ' lvl=' + snap.level + ' → fight' +
+                        '; stage city=' + target.city + ' mission=' + target.mission +
+                        (target.clamped ? ' (clamped ' + num(snap.campId) +
+                            '→' + target.cur + ')' : '') +
+                        '; energy_need=' + (need > 0 ? need : '?') +
+                        ' (1 бой = 1 выносливость)', 'info', 20000);
+                }
+                fightTargets.push(snap);
+                continue;
+            }
+            if (verbose) {
+                detail('dec:' + snap.id, '[quest] ' + questLabel(snap) +
+                    ': state=' + snap.state + ' event=' + snap.eventType +
+                    ' lvl=' + snap.level + ' → ' + decision, 'info', 20000);
+            }
+            // В мгновенном режиме неизвестный тип тоже пробуем закрыть пакетом:
+            // сервер сам ответит ResultCode, а backoff не даст спамить.
+            // Kill-задания сюда не попадают — их ведёт бой.
+            const tryPacket = decision === 'complete' || (decision === 'navigate' && cfg.instant);
+            if (tryPacket && canComplete && (cfg.instant || manual === 'complete')) {
+                driveQuest(g, snap, ACTION_COMPLETE, 'c:', manual === 'complete');
+            } else if (tryPacket && verbose) {
+                detail('skip:' + snap.id, '[quest] пропуск сдачи ' + questLabel(snap) +
+                    ': сцена=' + (scene || '?') + ' town=' + (inTown ? '1' : '0') +
+                    ' returning=' + (returning ? '1' : '0') +
+                    ' complete=' + (canComplete ? '1' : '0') +
+                    ' mode=' + (cfg.instant ? 'instant' : 'walk'), 'warn', 20000);
+            }
+        }
+
+        // 1a. Бой по kill-заданию. Ведём только его, чтобы не перебивать
+        //     AutoSearchQuest другой целью. Сдача произойдёт на следующем
+        //     тике, когда сервер обновит CurrentfKillTime до KillTime.
+        let activity = '';
+        let activityKey = '';
+        let activityVars = null;
+        const fightTarget = fightTargets[0];
+        if (fightTargets.length > 1 && verbose) {
+            detail('fight-order', '[queue] kill-заданий=' + fightTargets.length +
+                ', веду=' + questLabel(fightTargets[0]) + '; ждут: ' +
+                fightTargets.slice(1).map(questLabel).join(', '), 'warn', 20000);
+        }
+        // Бой не зависит от того, можно ли сейчас принима/сдавать: он идёт и
+        // на карте мира, и в боевой сцене.
+        const fighting = !!(fightTarget && cfg.autoFight && (autoOn || !!manual));
+        if (fighting && !returning) {
+            driveCombat(g, fightTarget);
+            const progress = questProgress(fightTarget);
+            if (state.noVitality) {
+                activity = 'нет выносливости (' + vitalityText(vitalityOf(g)) + '), жду восстановления';
+                activityKey = 'reason.noVitality';
+                activityVars = { value: vitalityText(vitalityOf(g)) };
+            } else {
+                activity = 'нужен бой: ' + questLabel(fightTarget) + (progress ? ' (' + progress + ')' : '');
+                activityKey = 'reason.fight';
+                activityVars = { quest: questLabel(fightTarget), progress: progress ? ' (' + progress + ')' : '' };
+            }
+        } else if (returning) {
+            activity = 'возврат в город';
+            activityKey = 'reason.returning';
+        } else if (fightTarget) {
+            const progress = questProgress(fightTarget);
+            activity = 'бой выключен: ' + questLabel(fightTarget) + (progress ? ' (' + progress + ')' : '');
+            activityKey = 'reason.fightOff';
+            activityVars = { quest: questLabel(fightTarget), progress: progress ? ' (' + progress + ')' : '' };
+        }
+
+        // Стоим на боевой платформе, но вести бой нечем/незачем: клиент в
+        // такой ситуации выходит только по «Back → Back to City». Без этого
+        // шага персонаж залипает на экране результата, и автоматика молчит.
+        if (autoOn && scene === 'battle' && !fighting && !returning) {
+            if (state.clearedAt) {
+                forceReturnToTown(g, 'стадия пройдена');
+            } else {
+                if (!state.battleIdleSince) state.battleIdleSince = now;
+                if (now - state.battleIdleSince >= STALL_ESCAPE_MS) {
+                    forceReturnToTown(g, 'нет активного боя');
+                }
+            }
+        } else if (scene !== 'battle') {
+            state.battleIdleSince = 0;
+        }
+
+        // 2. Принимаем доступные задания (STATE_ACCEPT).
+        if (canAccept) {
+            for (const snap of state.available) {
+                if (levelBlocked(snap, charLevel)) {
+                    detail('lvl-gate:' + snap.id, '[gate] ' + questLabel(snap) +
+                        ' не принято: нужен уровень ' + snap.level +
+                        ', персонаж ' + charLevel, 'warn', 60000);
+                    continue;
+                }
+                driveQuest(g, snap, ACTION_ACCEPT, 'a:', manual === 'accept');
+            }
+        }
+
+        // 3. В обычном режиме ведём персонажа к цели текущего задания. В
+        // мгновенном — не ходим вообще: задания закрываются только запросами
+        // (ручная кнопка «Go!» работает всегда). Kill-задания сюда не попадают:
+        // их ведёт driveCombat выше.
+        if (!fighting && canGo && (!cfg.instant || manual === 'go')) {
+            const target = state.current.find((snap) =>
+                snap.state === STATE_TASKING && decideQuest(snap) !== 'fight');
+            if (target) {
+                const idle = !(g.SLogicsCore && g.SLogicsCore.AutoSearching);
+                const due = manual === 'go' || idle || (now - state.goAt > GO_RETRY_MS);
+                if (due && goQuest(g, target.q)) {
+                    state.goId = target.id;
+                    state.goAt = now;
+                    addLog('вести: ' + questLabel(target), 'action');
+                }
+            }
+        }
+
+        if (manual) addLog('ручная команда: ' + manual, 'action');
+
+        if (!autoOn && !manual) {
+            setStatus('пауза', 'авто выключено', {
+                statusKey: 'status.paused', reasonKey: 'reason.autoOff',
+            });
+        } else if (!state.proc) {
+            setStatus('работает', 'процессор заданий ещё не найден', {
+                statusKey: 'status.running', reasonKey: 'reason.noProc',
+            });
+        } else {
+            const fallback = (cfg.instant ? 'мгновенно' : 'с переходом') + ' · ' +
+                state.availableCount + ' доступно · ' + state.currentCount + ' текущих';
+            let reasonKey = activityKey;
+            let reasonVars = activityVars;
+            if (!reasonKey) {
+                reasonKey = cfg.instant ? 'reason.modeInstant' : 'reason.modeWalk';
+                reasonVars = { available: state.availableCount, current: state.currentCount, extra: '' };
+            }
+            setStatus('работает', activity || fallback, {
+                statusKey: 'status.running', reasonKey, reasonVars,
+            });
+        }
+    }
+
+    // ------------------------------------------------------------------ панель
+    let panel = null;
+    let panelLang = '';
+    let panelHostCache = null;
+    const el = {};
+
+    function panelHost() {
+        if (panelHostCache) {
+            try {
+                if (panelHostCache.doc && panelHostCache.doc.documentElement) return panelHostCache;
+            } catch { /* ignore */ }
+            panelHostCache = null;
+        }
+        let doc = document;
+        let view = win;
+        try {
+            if (win.top && win.top !== win && win.top.document) {
+                doc = win.top.document;
+                view = win.top;
+            }
+        } catch { /* cross-origin */ }
+        panelHostCache = { doc, view };
+        return panelHostCache;
+    }
+
+    // Заставка «Learning new ninjutsu......»: игровой лоадер #nwl (чёрный экран
+    // с прогрессом 10.0%) и обложка сайта #gload (картинка + .gl-fading/.gl-tip).
+    // После захвата игры лоадер иногда не получает команду «done» и остаётся
+    // поверх карты/боя. Прячем целиком, но оставляем видимыми сообщения об
+    // ошибке загрузки: у лоадера это .nwl-problem, у обложки — #glmsg с Reload.
+    // :has не поддерживается древними браузерами — там просто останется скрыто.
+    const OVERLAY_CSS =
+        '#nwl{display:none!important;visibility:hidden!important;}' +
+        '#nwl:has(.nwl-problem:not([hidden])){display:block!important;visibility:visible!important;}' +
+        '#gload{display:none!important;visibility:hidden!important;}' +
+        '#gload:has(.gl-msg:not([hidden])){display:block!important;visibility:visible!important;}';
+    const overlayDocs = new Set();
+    function installOverlayHider() {
+        const apply = (doc) => {
+            if (!doc) return;
+            try {
+                if (!doc.documentElement) return;
+                // Проверяем сам элемент, а не только Set: страница может
+                // пересоздать <head>/<body>, и стиль нужно вернуть.
+                if (doc.getElementById('aq-overlay-hide')) return;
+                const style = doc.createElement('style');
+                style.id = 'aq-overlay-hide';
+                style.textContent = OVERLAY_CSS;
+                (doc.head || doc.documentElement).appendChild(style);
+                overlayDocs.add(doc);
+            } catch { /* cross-origin */ }
+        };
+        apply(document);
+        try { apply(panelHost().doc); } catch { /* ignore */ }
+    }
+
+    function isGameFrame() {
+        try { return !!looksLikeGame(getGame()); } catch { return false; }
+    }
+
+    function staminaValue(v, lang) {
+        if (!v) return trKey('stamina.unknown', null, lang);
+        const buff = v.buff > 0 ? trKey('stamina.buff', { buff: v.buff }, lang) : '';
+        return trKey('stamina.value', { total: v.total, max: v.max || '?', buff }, lang);
+    }
+
+    function staminaText(v, lang) {
+        return trKey('stamina.label', { value: staminaValue(v, lang) }, lang) +
+            (state.noVitality ? trKey('stamina.low', null, lang) : '');
+    }
+
+    function questStateText(value, lang) {
+        switch (num(value, -1)) {
+        case STATE_ACCEPT: return trKey('qstate.accept', null, lang);
+        case STATE_TASKING: return trKey('qstate.task', null, lang);
+        case STATE_TASKBACK: return trKey('qstate.back', null, lang);
+        case STATE_ALREADYBACK: return trKey('qstate.done', null, lang);
+        default: return trKey('qstate.unknown', null, lang);
+        }
+    }
+
+    function questStateClass(value) {
+        switch (num(value, -1)) {
+        case STATE_ACCEPT: return 'accept';
+        case STATE_TASKING: return 'task';
+        case STATE_TASKBACK: return 'back';
+        case STATE_ALREADYBACK: return 'done';
+        default: return '';
+        }
+    }
+
+    // Подпись статуса: приоритет у ключей, а сырой русский текст остаётся
+    // запасным вариантом для диагностических веток без ключа.
+    function statusText(lang) {
+        const code = lang || currentUiLang();
+        const st = state.statusKey
+            ? trKey(state.statusKey, state.statusVars, code)
+            : (code === 'ru' ? state.status : trKey('status.idle', null, code));
+        const rs = state.reasonKey
+            ? trKey(state.reasonKey, state.reasonVars, code)
+            : (code === 'ru' ? state.reason : '');
+        return st + (rs ? ' · ' + rs : '');
+    }
+
+    function infoText() {
+        const lang = currentUiLang();
+        const lines = [];
+        lines.push(trKey('info.automation', {
+            state: trKey(cfg.master ? 'info.on' : 'info.off', null, lang),
+            mode: trKey(cfg.instant ? 'info.modeInstant' : 'info.modeWalk', null, lang),
+        }, lang));
+        lines.push(trKey('info.return', {
+            yes: trKey(cfg.returnHome ? 'info.yes' : 'info.no', null, lang),
+        }, lang));
+        lines.push(trKey('info.counts', {
+            available: state.availableCount,
+            current: state.currentCount,
+            tracker: trKey(state.proc ? 'info.trackerYes' : 'info.trackerNo', null, lang),
+        }, lang));
+        lines.push(trKey('info.stamina', {
+            value: staminaValue(vitalityOf(getGame()), lang),
+            low: state.noVitality ? trKey('info.low', null, lang) : '',
+        }, lang));
+        const s = state.stats || {};
+        lines.push(trKey('info.stats', {
+            accepted: num(s.accepted), completed: num(s.completed), battles: num(s.battles),
+            layers: num(s.layers), stages: num(s.stages), escapes: num(s.escapes),
+            rejected: num(s.rejected),
+        }, lang));
+        lines.push(trKey('info.delays', {
+            tick: fmtSeconds(TICK_MS, lang),
+            combat: fmtSeconds(COMBAT_RETRY_MS, lang),
+            accept: fmtSeconds(ACTION_RETRY_MS, lang),
+        }, lang));
+        if (state.lastResult) {
+            const r = state.lastResult;
+            lines.push(trKey('info.server', {
+                id: r.id,
+                state: r.code === 0 ? trKey('serverOk', null, lang) : trKey('serverCode', { code: r.code }, lang),
+            }, lang));
+        }
+        // Порядок как в игровом меню: сначала Current, затем Available.
+        if (state.current.length) {
+            lines.push(trKey('info.currentHead', null, lang));
+            for (const snap of state.current) {
+                const progress = questProgress(snap);
+                lines.push('• [' + questStateText(snap.state, lang) + '] ' + questLabel(snap) +
+                    (progress ? ' (' + progress + ')' : '') +
+                    (snap.target ? ' — ' + snap.target : ''));
+            }
+        }
+        if (state.available.length) {
+            lines.push(trKey('info.availableHead', null, lang));
+            for (const snap of state.available) {
+                const need = snap.killTime > 0 ? ' (×' + snap.killTime + ')' : '';
+                lines.push('• ' + questLabel(snap) + need + (snap.target ? ' — ' + snap.target : ''));
+            }
+        }
+        if (!state.available.length && !state.current.length) {
+            lines.push(trKey('info.noData', null, lang));
+        }
+        return lines.join('\n');
+    }
+
+    // Короткая сводка под списками заданий: итоги, текущие задержки и ответ
+    // сервера. Полный infoText() остаётся для API scan()/диагностики.
+    function summaryText() {
+        const lang = currentUiLang();
+        const s = state.stats || {};
+        const lines = [trKey('stats', {
+            accepted: num(s.accepted), completed: num(s.completed), battles: num(s.battles),
+            layers: num(s.layers), stages: num(s.stages), escapes: num(s.escapes),
+            rejected: num(s.rejected),
+        }, lang)];
+        lines.push(trKey('info.delays', {
+            tick: fmtSeconds(TICK_MS, lang),
+            combat: fmtSeconds(COMBAT_RETRY_MS, lang),
+            accept: fmtSeconds(ACTION_RETRY_MS, lang),
+        }, lang));
+        if (state.lastResult) {
+            const r = state.lastResult;
+            lines.push(trKey('server', {
+                id: r.id,
+                state: r.code === 0 ? trKey('serverOk', null, lang) : trKey('serverCode', { code: r.code }, lang),
+            }, lang));
+        }
+        return lines.join('\n');
+    }
+
+    function renderQuestList(listEl, list, withState, charLevel) {
+        if (!listEl) return;
+        const lang = currentUiLang();
+        const items = list || [];
+        const lvl = num(charLevel, 0) || num(state.charLevel, 0);
+        const html = items.length ? items.map((snap) => {
+            const stateCls = withState ? questStateClass(snap.state) : '';
+            // Текущие: сделано/нужно. Доступные: сколько раз нужно выполнить.
+            const progress = withState ? questProgress(snap) : (snap.killTime > 0 ? '×' + snap.killTime : '');
+            // Доступное задание выше уровня персонажа клиент принять не даст:
+            // помечаем строку красным, чтобы это было видно сразу.
+            const locked = !withState && levelBlocked(snap, lvl);
+            const need = locked
+                ? trKey('locked.title', { need: snap.level, you: lvl }, lang)
+                : '';
+            const title = [questLabel(snap), snap.target, need].filter(Boolean).join(' — ');
+            return '<li class="aq-quest' + (locked ? ' aq-locked' : '') + '" title="' + escHtml(title) + '">' +
+                (withState ? '<span class="aq-badge ' + stateCls + '">' + escHtml(questStateText(snap.state, lang)) + '</span>' : '') +
+                '<span class="aq-q-name">' + escHtml(questLabel(snap)) + '</span>' +
+                (locked ? '<span class="aq-q-lvl">' + escHtml(trKey('locked.badge', { need: snap.level }, lang)) + '</span>' : '') +
+                (progress ? '<span class="aq-q-prog">' + escHtml(progress) + '</span>' : '') +
+                (snap.target ? '<span class="aq-q-target">' + escHtml(snap.target) + '</span>' : '') +
+                '</li>';
+        }).join('') : '<li class="aq-muted">' + escHtml(trKey('noQuests', null, lang)) + '</li>';
+        if (listEl.__aqHtml === html) return;
+        listEl.__aqHtml = html;
+        listEl.innerHTML = html;
+    }
+
+    function renderLogHtml() {
+        if (!el.log) return;
+        const lang = currentUiLang();
+        const html = state.log.map((e) => {
+            const cls = e.level && e.level !== 'info' ? ' aq-' + e.level : '';
+            return '<div class="aq-log-line' + cls + '"><span class="aq-log-time">' + escHtml(e.time) +
+                '</span>' + escHtml(e.text) + (e.count > 1 ? '<span class="aq-log-count">×' + e.count + '</span>' : '') +
+                '</div>';
+        }).join('');
+        if (el.log.__aqHtml === html) return;
+        let nearBottom = true;
+        try { nearBottom = el.log.scrollHeight - el.log.scrollTop - el.log.clientHeight < 60; } catch { /* ignore */ }
+        el.log.__aqHtml = html;
+        el.log.innerHTML = html || '<div class="aq-log-line">' + escHtml(trKey('log.empty', null, lang)) + '</div>';
+        if (nearBottom) {
+            try { el.log.scrollTop = el.log.scrollHeight; } catch { /* ignore */ }
+        }
+    }
+
+    // Подпись и кнопка ручной «траты стамины». Кнопка динамическая (Go/Stop),
+    // поэтому обновляется и при смене языка, и каждые полсекунды из updatePanel.
+    function spendNoteText(lang) {
+        const s = state.spend;
+        if (s.active) {
+            return trKey('spend.progress', {
+                done: s.done, total: s.total, stage: stageLabel(getGame(), s.mission),
+            }, lang);
+        }
+        if (s.resultKey) return trKey(s.resultKey, s.resultVars, lang);
+        return trKey('spend.hint', null, lang);
+    }
+
+    function refreshSpendUi(lang) {
+        if (!panel) return;
+        const s = state.spend;
+        if (el.spendGo) {
+            el.spendGo.textContent = trKey(s.active ? 'btn.spendStop' : 'btn.spendGo', null, lang);
+            el.spendGo.title = trKey(s.active ? 'btn.spendStopHint' : 'btn.spendGoHint', null, lang);
+            el.spendGo.classList.toggle('aq-stop', !!s.active);
+        }
+        if (el.spendNote) {
+            const text = spendNoteText(lang);
+            if (el.spendNote.textContent !== text) el.spendNote.textContent = text;
+        }
+    }
+
+    // data-aq-text/data-aq-title перерисовываются при смене языка (хаб меняет
+    // prefs.lang, модуль замечает это в updatePanel).
+    function applyLabels() {
+        if (!panel) return;
+        const lang = currentUiLang();
+        panelLang = lang;
+        try { panel.setAttribute('data-aq-lang', lang); } catch { /* ignore */ }
+        for (const node of panel.querySelectorAll('[data-aq-text]')) {
+            node.textContent = trKey(node.getAttribute('data-aq-text'), null, lang);
+        }
+        for (const node of panel.querySelectorAll('[data-aq-title]')) {
+            node.title = trKey(node.getAttribute('data-aq-title'), null, lang);
+        }
+        for (const btn of panel.querySelectorAll('[data-aq-lang-btn]')) {
+            const on = btn.getAttribute('data-aq-lang-btn') === lang;
+            btn.classList.toggle('on', on);
+            btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+        }
+        refreshSpendUi(lang);
+    }
+
+    function updatePanel() {
+        if (!panel) return;
+        try {
+            const lang = currentUiLang();
+            if (lang !== panelLang) applyLabels();
+            const on = !!cfg.master;
+            if (el.master) {
+                el.master.classList.toggle('on', on);
+                el.master.classList.toggle('off', !on);
+                el.master.setAttribute('aria-checked', on ? 'true' : 'false');
+                el.master.setAttribute('aria-pressed', on ? 'true' : 'false');
+                el.master.title = trKey(on ? 'master.titleOn' : 'master.titleOff', null, lang);
+            }
+            if (el.masterText) el.masterText.textContent = trKey(on ? 'master.on' : 'master.off', null, lang);
+            if (el.status && el.statusText) {
+                el.status.classList.toggle('on', state.statusKey === 'status.running');
+                el.status.classList.toggle('off', state.statusKey === 'status.paused');
+                el.statusText.textContent = statusText(lang);
+            }
+            if (el.vitals) el.vitals.textContent = staminaText(vitalityOf(getGame()), lang);
+            if (el.availCount) el.availCount.textContent = String(state.availableCount);
+            if (el.curCount) el.curCount.textContent = String(state.currentCount);
+            renderQuestList(el.availList, state.available, false, state.charLevel);
+            renderQuestList(el.curList, state.current, true);
+            if (el.info) {
+                const info = summaryText();
+                if (el.info.textContent !== info) el.info.textContent = info;
+            }
+            renderLogHtml();
+            refreshSpendUi(lang);
+        } catch { /* ignore */ }
+    }
+
+    function panelHtml() {
+        return [
+            '<div class="aq-head">',
+            '  <div class="aq-title"><span class="aq-title-icon" aria-hidden="true">📜</span>',
+            '    <span data-aq-text="panel.title"></span>',
+            '    <span class="aq-sub" data-aq-text="panel.subtitle"></span></div>',
+            '  <div class="aq-langs" role="group" data-aq-title="panel.langTitle">',
+            '    <button type="button" class="aq-lang" data-aq-lang-btn="en" aria-pressed="false">EN</button>',
+            '    <button type="button" class="aq-lang" data-aq-lang-btn="ru" aria-pressed="false">RU</button>',
+            '  </div>',
+            '</div>',
+            '<div class="aq-body">',
+            '  <div class="aq-card">',
+            '    <button type="button" id="aq-master" class="aq-master on" role="switch" aria-checked="true">',
+            '      <span class="aq-master-dot" aria-hidden="true"></span>',
+            '      <span id="aq-master-text" data-aq-text="master.on"></span></button>',
+            '  </div>',
+            '  <div class="aq-card aq-quests">',
+            '    <div class="aq-sec-h"><span data-aq-text="current"></span><span id="aq-cur-count" class="aq-count">0</span></div>',
+            '    <ul id="aq-cur" class="aq-list"></ul>',
+            '    <div class="aq-sec-h"><span data-aq-text="available"></span><span id="aq-avail-count" class="aq-count">0</span></div>',
+            '    <ul id="aq-avail" class="aq-list"></ul>',
+            '  </div>',
+            '  <div class="aq-sec-h" data-aq-text="sec.spend"></div>',
+            '  <div class="aq-card aq-spend">',
+            '    <label class="aq-spend-label" for="aq-spend-count" data-aq-text="spend.label"></label>',
+            '    <div class="aq-spend-row">',
+            '      <input type="number" id="aq-spend-count" class="aq-spend-input" min="1" max="9999" step="1" inputmode="numeric" data-aq-title="spend.hint">',
+            '      <button type="button" id="aq-spend-go" class="aq-act primary"></button>',
+            '    </div>',
+            '    <div id="aq-spend-note" class="aq-muted"></div>',
+            '  </div>',
+            '  <div class="aq-card">',
+            '    <div id="aq-status" class="aq-status" role="status" aria-live="polite">',
+            '      <span class="aq-status-dot" aria-hidden="true"></span><span id="aq-status-text"></span></div>',
+            '    <div id="aq-vitals" class="aq-muted aq-vitals"></div>',
+            '  </div>',
+            '  <div id="aq-info" class="aq-info"></div>',
+            '  <details class="aq-card" id="aq-log-wrap" open>',
+            '    <summary><span data-aq-text="log.title"></span><span class="aq-log-tools">',
+            '      <button type="button" id="aq-log-copy" data-aq-text="btn.copy" data-aq-title="btn.copyTitle"></button>',
+            '      <button type="button" id="aq-log-clear" data-aq-text="btn.clear" data-aq-title="btn.clearTitle"></button>',
+            '    </span></summary>',
+            '    <div id="aq-log" class="aq-lines" role="log"></div>',
+            '  </details>',
+            '</div>',
+        ].join('\n');
+    }
+
+    const AQ_CSS = [
+        '#aq-panel{',
+        '--s777-bg:#070910;--s777-bg-2:#0b0e18;--s777-surface:rgba(255,255,255,.055);',
+        '--s777-surface-hi:rgba(255,255,255,.1);--s777-line:rgba(148,163,184,.18);--s777-line-hi:rgba(139,92,246,.5);',
+        '--s777-violet:#8b5cf6;--s777-violet-2:#a78bfa;--s777-violet-soft:rgba(139,92,246,.16);',
+        '--s777-teal:#2dd4bf;--s777-teal-soft:rgba(45,212,191,.14);--s777-amber:#fbbf24;',
+        '--s777-red:#f87171;--s777-green:#34d399;--s777-text:#e9edf6;--s777-muted:#8f9bb3;',
+        'position:fixed;left:10px;top:10px;z-index:2147483646;width:min(420px,calc(100vw - 20px));',
+        'max-height:calc(100vh - 20px);overflow:auto;overscroll-behavior:contain;',
+        'background:linear-gradient(180deg,#0d101a 0%,#0a0c14 58%,#0b0e17 100%);color:var(--s777-text);',
+        'border:1px solid rgba(139,92,246,.46);border-radius:16px;',
+        'box-shadow:0 24px 70px rgba(0,0,0,.72),inset 0 1px 0 rgba(255,255,255,.06);',
+        'backdrop-filter:blur(18px);font-family:"Segoe UI",system-ui,-apple-system,Roboto,Arial,sans-serif;',
+        'font-size:12px;line-height:1.35;}',
+        '#aq-panel *,#aq-panel *::before,#aq-panel *::after{box-sizing:border-box;}',
+        '#aq-panel .aq-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:9px 10px;',
+        'border-bottom:1px solid rgba(148,163,184,.14);border-radius:15px 15px 0 0;',
+        'background:linear-gradient(135deg,rgba(139,92,246,.16),rgba(45,212,191,.05));user-select:none;}',
+        '#aq-panel .aq-title{display:flex;align-items:center;gap:7px;min-width:0;font-weight:800;font-size:12.5px;color:#f5f3ff;}',
+        '#aq-panel .aq-title-icon{display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;width:22px;height:22px;',
+        'border-radius:7px;background:linear-gradient(135deg,var(--s777-violet),#6d28d9);font-size:12px;',
+        'box-shadow:0 0 16px rgba(139,92,246,.45);}',
+        '#aq-panel .aq-sub{font-weight:600;font-size:10px;color:var(--s777-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}',
+        '#aq-panel .aq-langs{display:flex;gap:3px;flex:0 0 auto;padding:2px;border-radius:9px;',
+        'border:1px solid rgba(148,163,184,.2);background:rgba(0,0,0,.25);}',
+        '#aq-panel .aq-lang{min-height:22px;padding:3px 7px;border:0;border-radius:6px;background:transparent;',
+        'color:var(--s777-muted);font:inherit;font-size:10px;font-weight:800;letter-spacing:.4px;cursor:pointer;}',
+        '#aq-panel .aq-lang:hover{color:#fff;background:rgba(255,255,255,.08);}',
+        '#aq-panel .aq-lang.on{background:linear-gradient(135deg,rgba(139,92,246,.9),rgba(109,40,217,.9));color:#fff;}',
+        '#aq-panel .aq-body{display:flex;flex-direction:column;gap:8px;padding:10px;}',
+        '#aq-panel .aq-card{display:flex;flex-direction:column;gap:7px;padding:9px 10px;border-radius:12px;',
+        'border:1px solid rgba(148,163,184,.16);background:linear-gradient(135deg,rgba(255,255,255,.055),rgba(139,92,246,.05));}',
+        '#aq-panel .aq-sec-h{display:flex;align-items:center;gap:7px;margin:1px 0 0;font-size:9.5px;font-weight:800;',
+        'text-transform:uppercase;letter-spacing:1.3px;color:#a5b4fc;}',
+        '#aq-panel .aq-sec-h::before{content:"";flex:0 0 auto;width:3px;height:12px;border-radius:999px;',
+        'background:linear-gradient(180deg,var(--s777-violet),var(--s777-teal));}',
+        '#aq-panel .aq-master{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;min-height:40px;',
+        'padding:8px 12px;border-radius:11px;border:1px solid rgba(148,163,184,.25);background:rgba(255,255,255,.06);',
+        'color:var(--s777-text);font:inherit;font-size:12px;font-weight:800;letter-spacing:.25px;cursor:pointer;',
+        'transition:background .15s,border-color .15s;}',
+        '#aq-panel .aq-master:hover{background:rgba(255,255,255,.11);}',
+        '#aq-panel .aq-master.on{background:linear-gradient(135deg,rgba(45,212,191,.24),rgba(45,212,191,.1));',
+        'border-color:rgba(45,212,191,.62);color:#99f6e4;box-shadow:0 0 18px rgba(45,212,191,.14);}',
+        '#aq-panel .aq-master.off{background:linear-gradient(135deg,rgba(248,113,113,.22),rgba(248,113,113,.08));',
+        'border-color:rgba(248,113,113,.55);color:#fecaca;}',
+        '#aq-panel .aq-master-dot{flex:0 0 auto;width:8px;height:8px;border-radius:999px;background:currentColor;',
+        'box-shadow:0 0 10px currentColor;}',
+        '#aq-panel .aq-checks{display:grid;grid-template-columns:1fr 1fr;gap:5px 8px;}',
+        '#aq-panel .aq-check{display:flex;align-items:center;gap:7px;min-width:0;min-height:32px;padding:2px 4px;',
+        'border-radius:8px;color:#d7dcea;font-size:11.5px;font-weight:600;white-space:nowrap;cursor:pointer;}',
+        '#aq-panel .aq-check:hover{background:rgba(255,255,255,.05);}',
+        '#aq-panel .aq-check input{position:absolute;width:1px;height:1px;margin:0;opacity:0;pointer-events:none;}',
+        '#aq-panel .aq-track{position:relative;flex:0 0 auto;width:30px;height:18px;border-radius:999px;',
+        'border:1px solid rgba(148,163,184,.28);background:rgba(148,163,184,.28);transition:background .15s,border-color .15s;}',
+        '#aq-panel .aq-knob{position:absolute;top:2px;left:2px;width:12px;height:12px;border-radius:999px;',
+        'background:#cbd5e1;transition:transform .15s,background .15s;}',
+        '#aq-panel .aq-check input:checked + .aq-track{background:rgba(45,212,191,.28);border-color:rgba(45,212,191,.66);}',
+        '#aq-panel .aq-check input:checked + .aq-track .aq-knob{transform:translateX(12px);background:#5eead4;}',
+        '#aq-panel .aq-check input:focus-visible + .aq-track{outline:2px solid var(--s777-violet-2);outline-offset:2px;}',
+        '#aq-panel .aq-check-label{overflow:hidden;text-overflow:ellipsis;}',
+        '#aq-panel .aq-act{min-height:32px;padding:5px 10px;border-radius:9px;border:1px solid rgba(148,163,184,.24);',
+        'background:rgba(255,255,255,.06);color:var(--s777-text);font:inherit;font-size:11px;font-weight:700;',
+        'cursor:pointer;transition:background .14s,border-color .14s;}',
+        '#aq-panel .aq-act:hover{background:rgba(255,255,255,.12);border-color:rgba(139,92,246,.45);}',
+        '#aq-panel .aq-act.primary{background:linear-gradient(135deg,var(--s777-violet),#6d28d9);',
+        'border-color:rgba(167,139,250,.7);color:#fff;}',
+        '#aq-panel .aq-act.primary:hover{background:linear-gradient(135deg,#a78bfa,#7c3aed);}',
+        '#aq-panel .aq-spend{display:flex;flex-direction:column;gap:7px;}',
+        '#aq-panel .aq-spend-label{font-size:10.5px;font-weight:700;color:var(--s777-muted);}',
+        '#aq-panel .aq-spend-row{display:flex;gap:6px;align-items:stretch;}',
+        '#aq-panel .aq-spend-input{flex:0 0 84px;min-width:0;min-height:32px;padding:5px 8px;border-radius:9px;',
+        'border:1px solid rgba(148,163,184,.24);background:rgba(255,255,255,.06);color:#e2e8f0;',
+        'font:inherit;font-weight:800;font-size:12px;text-align:center;}',
+        '#aq-panel .aq-spend-input:focus-visible{outline:2px solid var(--s777-violet-2);outline-offset:2px;}',
+        '#aq-panel .aq-spend-row .aq-act{flex:1 1 auto;}',
+        '#aq-panel .aq-act.aq-stop{background:linear-gradient(135deg,rgba(248,113,113,.9),rgba(185,28,28,.9));',
+        'border-color:rgba(248,113,113,.55);}',
+        '#aq-panel .aq-status{display:flex;align-items:center;gap:7px;font-size:11.5px;font-weight:800;color:#fde68a;}',
+        '#aq-panel .aq-status-dot{flex:0 0 auto;width:7px;height:7px;border-radius:999px;background:var(--s777-amber);',
+        'box-shadow:0 0 9px rgba(251,191,36,.8);}',
+        '#aq-panel .aq-status.on .aq-status-dot{background:var(--s777-teal);box-shadow:0 0 9px rgba(45,212,191,.8);}',
+        '#aq-panel .aq-status.off .aq-status-dot{background:var(--s777-red);box-shadow:0 0 9px rgba(248,113,113,.8);}',
+        '#aq-panel .aq-muted{color:var(--s777-muted);font-size:10.5px;line-height:1.4;}',
+        '#aq-panel .aq-vitals{margin-top:2px;}',
+        '#aq-panel .aq-count{font-size:10px;font-weight:800;line-height:16px;padding:0 6px;border-radius:999px;',
+        'color:#c4b5fd;background:rgba(139,92,246,.16);border:1px solid rgba(139,92,246,.3);}',
+        '#aq-panel .aq-list{display:flex;flex-direction:column;gap:3px;margin:0;padding:0;list-style:none;',
+        'max-height:168px;overflow:auto;}',
+        '#aq-panel .aq-quest{display:flex;align-items:baseline;gap:6px;min-width:0;padding:3px 5px;border-radius:7px;',
+        'background:rgba(255,255,255,.035);font-size:10.5px;line-height:1.35;}',
+        '#aq-panel .aq-quest:hover{background:rgba(255,255,255,.07);}',
+        '#aq-panel .aq-badge{flex:0 0 auto;padding:1px 5px;border-radius:999px;border:1px solid transparent;',
+        'font-size:9px;font-weight:800;text-transform:uppercase;letter-spacing:.4px;}',
+        '#aq-panel .aq-badge.accept{color:#fde68a;background:rgba(251,191,36,.13);border-color:rgba(251,191,36,.35);}',
+        '#aq-panel .aq-badge.task{color:#c4b5fd;background:rgba(139,92,246,.16);border-color:rgba(139,92,246,.38);}',
+        '#aq-panel .aq-badge.back{color:#99f6e4;background:rgba(45,212,191,.14);border-color:rgba(45,212,191,.4);}',
+        '#aq-panel .aq-badge.done{color:#bbf7d0;background:rgba(52,211,153,.12);border-color:rgba(52,211,153,.32);}',
+        '#aq-panel .aq-q-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:700;color:#e2e8f0;}',
+        '#aq-panel .aq-q-prog{color:#fcd34d;font-family:ui-monospace,Consolas,monospace;}',
+        '#aq-panel .aq-q-target{flex:1 1 40%;min-width:0;overflow:hidden;text-overflow:ellipsis;',
+        'white-space:nowrap;color:var(--s777-muted);}',
+        '#aq-panel .aq-info{white-space:pre-wrap;padding:2px 2px 0;color:#cbd5e1;font-size:10.5px;line-height:1.42;}',
+        // Доступное задание выше уровня персонажа: клиент не даст его принять.
+        '#aq-panel .aq-quest.aq-locked{background:rgba(248,113,113,.1);}',
+        '#aq-panel .aq-quest.aq-locked .aq-q-name{color:#fca5a5;}',
+        '#aq-panel .aq-quest.aq-locked .aq-q-target{color:#f0a3a3;}',
+        '#aq-panel .aq-q-lvl{flex:0 0 auto;color:#fca5a5;font-family:ui-monospace,Consolas,monospace;font-weight:800;}',
+        '#aq-panel details > summary{display:flex;align-items:center;gap:6px;list-style:none;cursor:pointer;',
+        'color:#c4b5fd;font-size:11px;font-weight:800;}',
+        '#aq-panel details > summary::-webkit-details-marker{display:none;}',
+        '#aq-panel details > summary::before{content:"▸";color:var(--s777-muted);transition:transform .15s;}',
+        '#aq-panel details[open] > summary::before{transform:rotate(90deg);}',
+        '#aq-panel .aq-log-tools{display:flex;gap:4px;margin-left:auto;}',
+        '#aq-panel .aq-log-tools button{min-height:24px;padding:2px 7px;border-radius:6px;',
+        'border:1px solid rgba(148,163,184,.24);background:rgba(255,255,255,.06);color:#cbd5e1;',
+        'font:inherit;font-size:9.5px;font-weight:700;cursor:pointer;}',
+        '#aq-panel .aq-log-tools button:hover{background:rgba(255,255,255,.12);}',
+        '#aq-panel .aq-lines{margin:6px 0 0;max-height:200px;overflow:auto;white-space:pre-wrap;color:#cbd5e1;',
+        'font-family:ui-monospace,Consolas,monospace;font-size:10px;line-height:1.35;}',
+        '#aq-panel .aq-log-line{padding:1px 0;border-bottom:1px solid rgba(255,255,255,.04);}',
+        '#aq-panel .aq-log-time{margin-right:5px;color:#6b7280;}',
+        '#aq-panel .aq-log-line.aq-ok{color:#5eead4;}',
+        '#aq-panel .aq-log-line.aq-action{color:#c4b5fd;}',
+        '#aq-panel .aq-log-line.aq-warn{color:#fcd34d;}',
+        '#aq-panel .aq-log-line.aq-err{color:#fca5a5;}',
+        '#aq-panel .aq-log-count{margin-left:5px;color:#94a3b8;}',
+        '#aq-panel :is(button,input,summary):focus-visible{outline:2px solid var(--s777-violet-2);outline-offset:2px;}',
+        '@media (forced-colors:active){#aq-panel{background:Canvas;color:CanvasText;border:1px solid CanvasText;}',
+        '#aq-panel .aq-card,#aq-panel .aq-master,#aq-panel .aq-act{background:ButtonFace;color:ButtonText;border:1px solid ButtonBorder;}',
+        '#aq-panel .aq-master.on{background:Highlight;color:HighlightText;}}',
+    ].join('');
+
+    // В хабе панель живёт внутри вкладки модуля: без fixed-позиции, фона и
+    // собственной шапки (язык и заголовок даёт сам хаб).
+    const AQ_EMBED_CSS = [
+        '#aq-panel.aq-embedded{position:static;left:auto;top:auto;right:auto;bottom:auto;z-index:auto;',
+        'width:auto;max-width:none;max-height:none;overflow:visible;margin:0;',
+        'background:transparent;border:0;border-radius:0;box-shadow:none;backdrop-filter:none;}',
+        '#aq-panel.aq-embedded .aq-head{display:none;}',
+        '#aq-panel.aq-embedded .aq-body{padding:0;gap:7px;}',
+        '#aq-panel.aq-embedded .aq-list{max-height:none;overflow:visible;}',
+        '#aq-panel.aq-embedded .aq-quest{flex-wrap:wrap;align-items:flex-start;}',
+        '#aq-panel.aq-embedded .aq-q-name{white-space:normal;overflow:visible;text-overflow:clip;}',
+        '#aq-panel.aq-embedded .aq-q-prog{flex:0 0 auto;}',
+        '#aq-panel.aq-embedded .aq-q-target{flex:1 1 100%;white-space:normal;overflow:visible;',
+        'text-overflow:clip;}',
+        '#aq-panel.aq-embedded .aq-lines{max-height:190px;}',
+        // Светлая тема хаба: панель встроена в Shadow DOM хаба, поэтому
+        // :host([data-theme="light"]) — единственный надёжный переключатель.
+        // Перекрываем и переменные #aq-panel, и литеральные светлые цвета,
+        // иначе текст остаётся почти белым на светлом фоне.
+        ':host([data-theme="light"]) #aq-panel{--s777-text:#18181b;--s777-muted:#52525b;',
+        '--s777-line:rgba(24,24,27,.14);--s777-line-hi:rgba(24,24,27,.28);',
+        '--s777-surface:rgba(24,24,27,.045);--s777-surface-hi:rgba(24,24,27,.08);}',
+        // Кнопки/карточки в тёмной теме светятся белой полупрозрачной заливкой;
+        // на светлом фоне её не видно, поэтому даём им лёгкую тёмную подложку.
+        ':host([data-theme="light"]) #aq-panel .aq-master{background:rgba(24,24,27,.05);',
+        'border-color:rgba(24,24,27,.2);}',
+        ':host([data-theme="light"]) #aq-panel .aq-act{background:rgba(24,24,27,.05);',
+        'border-color:rgba(24,24,27,.18);}',
+        ':host([data-theme="light"]) #aq-panel details > summary{color:#4338ca;}',
+        ':host([data-theme="light"]) #aq-panel .aq-q-name{color:#18181b;}',
+        ':host([data-theme="light"]) #aq-panel .aq-info,',
+        ':host([data-theme="light"]) #aq-panel .aq-lines,',
+        ':host([data-theme="light"]) #aq-panel .aq-check,',
+        ':host([data-theme="light"]) #aq-panel .aq-act,',
+        ':host([data-theme="light"]) #aq-panel .aq-log-tools button{color:#27272a;}',
+        ':host([data-theme="light"]) #aq-panel .aq-q-target,',
+        ':host([data-theme="light"]) #aq-panel .aq-muted,',
+        ':host([data-theme="light"]) #aq-panel .aq-log-time{color:#52525b;}',
+        ':host([data-theme="light"]) #aq-panel .aq-sec-h{color:#4338ca;}',
+        ':host([data-theme="light"]) #aq-panel .aq-q-prog{color:#b45309;}',
+        ':host([data-theme="light"]) #aq-panel .aq-quest{background:rgba(24,24,27,.04);}',
+        ':host([data-theme="light"]) #aq-panel .aq-quest:hover{background:rgba(24,24,27,.08);}',
+        ':host([data-theme="light"]) #aq-panel .aq-card{border-color:rgba(24,24,27,.12);',
+        'background:rgba(24,24,27,.035);}',
+        ':host([data-theme="light"]) #aq-panel .aq-count{color:#4338ca;',
+        'background:rgba(37,99,235,.1);border-color:rgba(37,99,235,.32);}',
+        ':host([data-theme="light"]) #aq-panel .aq-status{color:#b45309;}',
+        ':host([data-theme="light"]) #aq-panel .aq-master.on{color:#0f766e;',
+        'background:rgba(13,148,136,.12);border-color:rgba(13,148,136,.5);}',
+        ':host([data-theme="light"]) #aq-panel .aq-master.off{color:#b91c1c;',
+        'background:rgba(220,38,38,.09);border-color:rgba(220,38,38,.42);}',
+        ':host([data-theme="light"]) #aq-panel .aq-badge.accept{color:#92400e;',
+        'background:rgba(217,119,6,.12);border-color:rgba(217,119,6,.32);}',
+        ':host([data-theme="light"]) #aq-panel .aq-badge.task{color:#5b21b6;',
+        'background:rgba(109,40,217,.1);border-color:rgba(109,40,217,.3);}',
+        ':host([data-theme="light"]) #aq-panel .aq-badge.back{color:#0f766e;',
+        'background:rgba(13,148,136,.1);border-color:rgba(13,148,136,.32);}',
+        ':host([data-theme="light"]) #aq-panel .aq-badge.done{color:#166534;',
+        'background:rgba(22,101,52,.1);border-color:rgba(22,101,52,.3);}',
+        ':host([data-theme="light"]) #aq-panel .aq-delay input{background:#fff;',
+        'border-color:rgba(24,24,27,.24);color:#18181b;}',
+        ':host([data-theme="light"]) #aq-panel .aq-spend-input{background:#fff;',
+        'border-color:rgba(24,24,27,.24);color:#18181b;}',
+        ':host([data-theme="light"]) #aq-panel .aq-spend-label{color:#52525b;}',
+        ':host([data-theme="light"]) #aq-panel .aq-log-line.aq-ok{color:#0f766e;}',
+        ':host([data-theme="light"]) #aq-panel .aq-log-line.aq-action{color:#6d28d9;}',
+        ':host([data-theme="light"]) #aq-panel .aq-log-line.aq-warn{color:#b45309;}',
+        ':host([data-theme="light"]) #aq-panel .aq-log-line.aq-err{color:#b91c1c;}',
+        ':host([data-theme="light"]) #aq-panel .aq-log-count{color:#52525b;}',
+    ].join('');
+
+    function makePanel() {
+        if (panel) return;
+        if (!isGameFrame()) return;
+        const hostWin = panelHost();
+        const doc = hostWin.doc;
+        const host = doc.body || doc.documentElement;
+        if (!host) return;
+
+        try {
+            const old = doc.getElementById('aq-panel');
+            if (old) old.remove();
+            const oldStyle = doc.getElementById('aq-style');
+            if (oldStyle) oldStyle.remove();
+        } catch { /* ignore */ }
+
+        panel = doc.createElement('div');
+        panel.id = 'aq-panel';
+        panel.setAttribute('data-aq-module', 'autoquest');
+        panel.innerHTML = panelHtml();
+
+        const hub = hubApi();
+        const canEmbed = !!(hub && typeof hub.mountPanel === 'function' && typeof hub.addStyle === 'function');
+        let mountedInHub = false;
+        if (canEmbed) {
+            panel.classList.add('aq-embedded');
+            try { hub.addStyle('autoquest', AQ_CSS + AQ_EMBED_CSS); } catch { /* ignore */ }
+            try { mountedInHub = !!hub.mountPanel('autoquest', panel); } catch { mountedInHub = false; }
+        }
+        if (!mountedInHub) {
+            host.appendChild(panel);
+            const style = doc.createElement('style');
+            style.id = 'aq-style';
+            style.textContent = AQ_CSS;
+            (doc.head || doc.documentElement).appendChild(style);
+        }
+
+        el.master = panel.querySelector('#aq-master');
+        el.masterText = panel.querySelector('#aq-master-text');
+        el.status = panel.querySelector('#aq-status');
+        el.statusText = panel.querySelector('#aq-status-text');
+        el.vitals = panel.querySelector('#aq-vitals');
+        el.availList = panel.querySelector('#aq-avail');
+        el.curList = panel.querySelector('#aq-cur');
+        el.availCount = panel.querySelector('#aq-avail-count');
+        el.curCount = panel.querySelector('#aq-cur-count');
+        el.info = panel.querySelector('#aq-info');
+        el.log = panel.querySelector('#aq-log');
+        el.logClear = panel.querySelector('#aq-log-clear');
+        el.logCopy = panel.querySelector('#aq-log-copy');
+        el.spendCount = panel.querySelector('#aq-spend-count');
+        el.spendGo = panel.querySelector('#aq-spend-go');
+        el.spendNote = panel.querySelector('#aq-spend-note');
+
+        // Крупный ON/OFF всей автоматики: состояние сразу уходит в хаб и в
+        // меню Tampermonkey. Ручные кнопки ниже работают всегда.
+        if (el.master) {
+            el.master.addEventListener('click', (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                toggleMaster('панель');
+            });
+        }
+        if (el.logClear) {
+            el.logClear.addEventListener('click', (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                clearLog();
+                updatePanel();
+            });
+        }
+        if (el.logCopy) {
+            el.logCopy.addEventListener('click', (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                copyLog();
+            });
+        }
+        for (const btn of panel.querySelectorAll('[data-aq-lang-btn]')) {
+            btn.addEventListener('click', (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                setUiLang(btn.getAttribute('data-aq-lang-btn'));
+            });
+        }
+
+        // «Потратить стамину»: число фиксируется при Go; пока серия идёт,
+        // кнопка превращается в «Стоп».
+        if (el.spendCount) {
+            el.spendCount.value = String(Math.max(1, Math.round(num(cfg.spendAmount, 1))));
+            const saveAmount = () => {
+                const v = Math.max(1, Math.min(9999, Math.round(num(el.spendCount.value, 1))));
+                el.spendCount.value = String(v);
+                cfg.spendAmount = v;
+                saveJSON(CFG_KEY, cfg);
+                updatePanel();
+            };
+            el.spendCount.addEventListener('change', saveAmount);
+            el.spendCount.addEventListener('keydown', (e) => {
+                if (e.key !== 'Enter') return;
+                e.preventDefault();
+                if (el.spendGo) el.spendGo.click();
+            });
+        }
+        if (el.spendGo) {
+            el.spendGo.addEventListener('click', (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                if (state.spend.active) { stopSpend(); return; }
+                const g = getGame();
+                if (!g) { addLog('нет игры', 'warn'); updatePanel(); return; }
+                const amount = Math.max(1, Math.min(9999,
+                    Math.round(num(el.spendCount && el.spendCount.value, cfg.spendAmount))));
+                cfg.spendAmount = amount;
+                saveJSON(CFG_KEY, cfg);
+                startSpend(g, amount);
+                notifyHub();
+                updatePanel();
+            });
+        }
+
+        applyLabels();
+        bindHubLang();
+        updatePanel();
+    }
+
+    // ------------------------------------------------------------------ меню Tampermonkey
+    // Дублирует ON/OFF в меню браузера: работает без перезагрузки страницы и
+    // сразу меняет подпись. В all-in-one это дополнение к панели модулей.
+    let aqMenuId = null;
+    let aqMenuCaption = '';
+
+    function syncMenuCaption() {
+        try {
+            if (typeof GM_registerMenuCommand !== 'function') return;
+            if (win.top && win.top !== win) return; // только верхнее окно
+            const cap = trKey(cfg.master ? 'menu.masterOn' : 'menu.masterOff');
+            if (cap === aqMenuCaption && aqMenuId != null) return;
+            if (aqMenuId != null && typeof GM_unregisterMenuCommand === 'function') {
+                try { GM_unregisterMenuCommand(aqMenuId); } catch { /* ignore */ }
+            }
+            aqMenuCaption = cap;
+            const onClick = () => { toggleMaster('меню Tampermonkey'); };
+            try {
+                aqMenuId = GM_registerMenuCommand(cap, onClick, { id: 's777_autoquest_master', title: trKey('menu.masterTitle') });
+            } catch {
+                aqMenuId = GM_registerMenuCommand(cap, onClick);
+            }
+        } catch { /* ignore */ }
+    }
+
+    // ------------------------------------------------------------------ запуск
+    let lastTick = 0;
+    let lastFrameCheck = 0;
+    let lastPanelUpdate = 0;
+
+    // Событийный «добег»: после пакета боя/входа не ждём полный период цикла,
+    // а просим ближайший тик. Повторные запросы схлопываются в один.
+    let fastTickWaiting = false;
+    let fastTickTimer = 0;
+    function requestFastTick() {
+        if (fastTickWaiting) return;
+        fastTickWaiting = true;
+        if (fastTickTimer) return;
+        try {
+            fastTickTimer = setTimeout(function () {
+                fastTickTimer = 0;
+                tick();
+            }, FAST_TICK_DELAY_MS);
+        } catch { fastTickTimer = 0; }
+    }
+
+    function tick() {
+        try {
+            // Игра живёт в своём same-origin iframe. В родительском окне
+            // getGame() тоже находит namespace через обход frames, но там
+            // крутился бы второй экземпляр автоматики и слал пакеты дважды.
+            // Поэтому работаем только в окне, которое само владеет игрой.
+            const own = localGame();
+            if (!own) return;
+            const now = Date.now();
+            const g = own;
+            installOverlayHider();
+            ensurePatched(g);
+            if (!panel && typeof document !== 'undefined' && now - lastFrameCheck >= 500) {
+                lastFrameCheck = now;
+                if (isGameFrame()) makePanel();
+            }
+            // Событийный тик выполняется сразу, обычный — не чаще периода.
+            const gap = fastTickWaiting ? 0 : tickPeriodMs();
+            fastTickWaiting = false;
+            if (!g || now - lastTick < gap) return;
+            lastTick = now;
+            evaluateTick(g);
+            if (panel && now - lastPanelUpdate >= 500) {
+                lastPanelUpdate = now;
+                updatePanel();
+            }
+        } catch (err) { log('tick', err); }
+    }
+
+    // Период цикла настраивается, поэтому таймер при смене tickMs
+    // пересоздаётся, а не остаётся на значении, взятом при запуске.
+    // Таймер частый (слайс 150 мс), а период задаёт tickPeriodMs(): иначе
+    // setInterval(TICK_MS) + проверка «прошло >= TICK_MS» иногда пропускает
+    // тик и даёт паузу в два периода.
+    let tickTimer = 0;
+    function restartLoop() {
+        try { if (tickTimer) clearInterval(tickTimer); } catch { /* ignore */ }
+        tickTimer = 0;
+        try {
+            if (typeof document === 'undefined' || !document) return;
+            tickTimer = setInterval(tick,
+                Math.max(100, Math.min(LOOP_SLICE_MS, num(TICK_MS, 700))));
+        } catch { /* ignore */ }
+    }
+
+    // Позволяет патчить прототипы сразу после захвата namespace.
+    try {
+        win.__AQ_ON_CAPTURE__ = function (g) {
+            try { ensurePatched(g); } catch (err) { log('oncapture', err); }
+        };
+        // Сюда попадают живые экземпляры из вставки в play.js (см.
+        // installGameCapture): трекер заданий, боевая сцена, лобби.
+        win.__AQ_ON_PROC__ = function (kind, proc) {
+            try { onProcInstance(kind, proc); } catch (err) { log('onproc', err); }
+        };
+    } catch { /* ignore */ }
+
+    if (typeof document !== 'undefined' && document) {
+        try {
+            if (document.readyState === 'loading') {
+                document.addEventListener('DOMContentLoaded', () => { tick(); }, { once: true });
+            } else {
+                tick();
+            }
+            restartLoop();
+        } catch { /* ignore */ }
+    }
+
+    // Хаб меняет язык у себя в Shadow DOM и оповещает модули: подписи панели
+    // должны обновиться сразу, не дожидаясь следующего тика.
+    try {
+        if (win && typeof win.addEventListener === 'function') {
+            win.addEventListener('s777:lang', () => updatePanel());
+        }
+    } catch { /* ignore */ }
+
+    // ON/OFF в меню Tampermonkey доступен сразу, даже до появления панели.
+    syncMenuCaption();
+    bindHubLang();
+    addLog('модуль ' + MODULE_VERSION + ' запущен, автоматика ' + (cfg.master ? 'ВКЛ' : 'ВЫКЛ'),
+        cfg.master ? 'ok' : 'warn');
+
+    // ------------------------------------------------------------------ API для тестов
+    const internals = {
+        MODULE_VERSION,
+        cfg,
+        defaultCfg,
+        state,
+        getGame,
+        looksLikeGame,
+        characterOf,
+        charLevelOf,
+        levelBlocked,
+        killRemaining,
+        trackVitality,
+        installOverlayHider,
+        ensurePatched,
+        collectQuests,
+        listCount,
+        listAt,
+        questId,
+        snapshot,
+        decideQuest,
+        questProgress,
+        sendQuestAction,
+        goQuest,
+        sceneOf,
+        sendEnterWorldMap,
+        sendEnterHurdle,
+        stageTargetOf,
+        missionMismatch,
+        sceneMissionOf,
+        readStarInfo,
+        blockPointOf,
+        sendBattleStart,
+        sendEnterNextLayer,
+        sendEnterTown,
+        driveReturnHome,
+        driveCombat,
+        driveSpend,
+        driveSpendReturnHome,
+        finishSpendPass,
+        startSpend,
+        stopSpend,
+        countSpendClear,
+        spendTargetOf,
+        lastClearedMissionOf,
+        driveQuest,
+        onProcInstance,
+        onBattleScene,
+        onBattleEnded,
+        confirmBattleResult,
+        stopOnDefeat,
+        autoPickReward,
+        rewardBusy,
+        rewardKnown,
+        bestRewardIndex,
+        pickRewardCard,
+        hideRewardWindow,
+        rewardWindowOf,
+        noteChestReveal,
+        onAnyPacket,
+        noteEnterHurdle,
+        patchLobby,
+        noteQuestResult,
+        syncBattleSkip,
+        evaluateTick,
+        questStateLabel,
+        makePanel,
+        updatePanel,
+        isGameFrame,
+        infoText,
+        addLog,
+        logText,
+        clearLog,
+        applyMaster,
+        toggleMaster,
+        syncMenuCaption,
+        DELAY_SPECS,
+        applyDelay,
+        syncDelayVars,
+        fmtSeconds,
+        restartLoop,
+        tick,
+        num,
+        getLang: currentUiLang,
+        setLang: setUiLang,
+        notifyHub,
+        statusText,
+    };
+    try { win.__AUTO_QUEST_INTERNALS__ = internals; } catch { /* ignore */ }
+    try {
+        win.AutoQuest = {
+            cfg,
+            state,
+            isMasterOn: () => !!cfg.master,
+            setMaster: (on) => applyMaster(on, 'API'),
+            toggleMaster: () => toggleMaster('API'),
+            getStats: () => Object.assign({}, state.stats),
+            getLog: () => logText(),
+            getDelays: () => {
+                const out = {};
+                for (const spec of DELAY_SPECS) out[spec.key] = cfg[spec.key];
+                return out;
+            },
+            setDelay: (key, ms) => applyDelay(key, ms, 'API'),
+            setFast: (on) => { cfg.fast = !!on; saveJSON(CFG_KEY, cfg); },
+            setHome: (on) => { cfg.returnHome = !!on; saveJSON(CFG_KEY, cfg); updatePanel(); notifyHub(); },
+            getLang: currentUiLang,
+            setLang: setUiLang,
+            scan: () => { const g = getGame(); if (g) evaluateTick(g, { manual: 'scan' }); return infoText(); },
+            acceptAll: () => { const g = getGame(); if (g) evaluateTick(g, { manual: 'accept' }); },
+            completeAll: () => { const g = getGame(); if (g) evaluateTick(g, { manual: 'complete' }); },
+            go: () => { const g = getGame(); if (g) evaluateTick(g, { manual: 'go' }); },
+            spend: (n) => { const g = getGame(); return g ? startSpend(g, n) : false; },
+            stopSpend: () => stopSpend(),
+            isSpending: () => !!state.spend.active,
+            getSpend: () => Object.assign({}, state.spend),
+            goHome: () => { const g = getGame(); if (g) { state.clearedAt = Date.now(); driveReturnHome(g, sceneOf(g), null, true); } },
+        };
+    } catch { /* ignore */ }
+})();
+}
