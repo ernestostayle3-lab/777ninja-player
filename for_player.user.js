@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         777Ninja Player Pack (Battle Skip + Janken + Speed)
 // @namespace    https://777ninja.net/
-// @version      5.2.0
-// @description  All-in-one player pack: free battle skip (+ auto-skip), Blue & Purple Soul Janken helper (stats, auto-play, instant hand/search animations), a Blue/Purple tavern switch with saved state and game speed-up (Speedhack: timers, animations, cache). Shared menu with EN/RU.
+// @version      5.3.0
+// @description  All-in-one player pack: free battle skip (+ auto-skip), Blue & Purple Soul Janken helper (stats, auto-play, instant hands, instant opponent search), a Blue/Purple tavern switch with saved state and game speed-up (Speedhack: timers, animations, cache). Shared menu with EN/RU.
 // @match        https://777ninja.net/*
 // @match        http://777ninja.net/*
 // @match        https://*.777ninja.net/*
@@ -24,7 +24,7 @@
 const __S777 = (() => {
     'use strict';
 
-    const VERSION = '5.2.0';
+    const VERSION = '5.3.0';
     // Совместимые ключи хранения: флаги модулей и настройки хаба.
     const STORE_KEY = 's777_features_v2';
     const PREFS_KEY = 's777_hub_prefs_v1';
@@ -5094,9 +5094,12 @@ if (__S777.enabled('janken')) {
  * 6. Зал таверны (Blue/Purple Soul) выбирается в панели: авто-старт жмёт
  *    кнопку зала mc_MornBtn_<slot> (0 — Blue, 1 — Purple). Выбор сохраняется
  *    в настройках и применяется сразу, без перезагрузки.
- * 7. Анимация поиска оппонентов гасится отдельным окном «Мгновенный поиск»:
- *    при появлении списка залов и между кликом и окном моры все играющие
- *    клипы таверны прокручиваются в конец (руки/служебные клипы не трогаем).
+ * 7. Поиск оппонентов гасится окном «Мгновенный поиск»: при появлении
+ *    списка залов и между кликом и окном моры все играющие клипы таверны
+ *    прокручиваются в конец (руки/служебные клипы не трогаем). Сам выбор
+ *    противника — это не клип, а цепочка ft-таймеров
+ *    StartRandomChoose -> ft(...,250) x9 и EndShow -> ft(...,1000); в этом
+ *    окне такие таймеры схлопываются в 0 мс, поэтому выбор происходит сразу.
  *
  * ВАЖНО (честно): сервер присылает только «победил/проиграл». Выбранная рука
  * в пакет не попадает (OnMoraClick всегда пишет writeByte(0)), а рука
@@ -5190,7 +5193,7 @@ if (__S777.enabled('janken')) {
             anim: 'No animations',
             animHint: 'Play hand and result animations instantly (0 ms).',
             search: 'Instant search',
-            searchHint: 'Skip the opponent-search animation in the tavern.',
+            searchHint: 'Skip the opponent search: animations and pick timers (250/1000 ms).',
             waiting: 'Waiting for the game',
             round: 'Round {n}/3',
             renderNone: 'Waiting for the tavern screen',
@@ -5222,7 +5225,7 @@ if (__S777.enabled('janken')) {
             anim: 'Без анимаций',
             animHint: 'Прокручивать анимации рук и результата мгновенно (0 мс).',
             search: 'Мгновенный поиск',
-            searchHint: 'Пропускать анимацию поиска оппонентов в таверне.',
+            searchHint: 'Гасить поиск оппонентов: анимацию и таймеры выбора (250/1000 мс).',
             waiting: 'Ожидание игры',
             round: 'Раунд {n}/3',
             renderNone: 'Ждём экран таверны',
@@ -5651,8 +5654,10 @@ if (__S777.enabled('janken')) {
         heroListShown: false,
         listWasVisible: false,
         listRevealUntil: 0,   // окно «список залов только появился»
+        listSeenAt: 0,        // когда список залов видели в последний раз
         moraRevealUntil: 0,   // окно «окно моры только появилось»
         searchUntil: 0,       // окно «идёт поиск/старт забега»
+        wasSearching: false,  // для однократного лога анимаций поиска
         skipTavernAt: 0,      // троттлинг скана тавернских клипов
         instantOps: false,   // сейчас прокручиваем кадры анимации -> delay-опа в 0 мс
         wsHooked: false,
@@ -5934,6 +5939,29 @@ if (__S777.enabled('janken')) {
         } catch { /* ignore */ }
     }
 
+    // Клик по canvas, когда список залов только что был на экране, — это
+    // почти наверняка выбор зала. Открываем окно широкой прокрутки ещё до
+    // того, как список исчезнет, чтобы «поиск оппонентов» погасить с первого
+    // кадра (а не с первого тика после исчезновения кнопок).
+    function installCanvasClickWatch() {
+        try {
+            const doc = win.document;
+            if (!doc || doc.__jnkClickWatch) return;
+            doc.__jnkClickWatch = true;
+            doc.addEventListener('pointerdown', (e) => {
+                try {
+                    if (!cfg.fastSearch) return;
+                    const t = e && e.target;
+                    if (!t || String(t.tagName || '').toUpperCase() !== 'CANVAS') return;
+                    if (state.wasVisible) return;
+                    if (!state.listWasVisible && Date.now() - state.listSeenAt > 3000) return;
+                    state.searchUntil = Date.now() + 6000;
+                } catch { /* ignore */ }
+            }, true);
+            log('canvas click watch installed');
+        } catch { /* ignore */ }
+    }
+
     function getStage() {
         try {
             const r = state.renderer;
@@ -6154,6 +6182,67 @@ if (__S777.enabled('janken')) {
         return inTavernContext() && isSkippableAnimName(name);
     }
 
+    // Клип, который нельзя прокручивать ни при каких условиях: руки, диалог,
+    // сам эффект моры и movie_icon. Проверяем всю цепочку родителей, чтобы не
+    // задеть дочерние клипы внутри руки/эффекта (у них может не быть имён).
+    function sceneSkipDenied(f) {
+        let o = f;
+        let guard = 0;
+        while (o && guard++ < 300) {
+            let nm = '';
+            try { nm = o.$name; } catch { nm = ''; }
+            if (typeof nm === 'string' && nm) {
+                if (MORA_ANIM_NAMES.indexOf(nm) >= 0) return true;
+                if (isSkipDeniedName(nm)) return true;
+            }
+            o = o.parent;
+        }
+        return false;
+    }
+
+    // Широкий скан сцены: имя анимации поиска заранее неизвестно, а многие
+    // клипы в SWF вообще без instance name. В окне поиска прокручиваем всё,
+    // что видно и играет, кроме запрещённых веток (руки/эффект/диалог).
+    function skipSceneAnimations() {
+        const stage = getStage();
+        if (!stage) return 0;
+        let skipped = 0;
+        walkNodes(stage, (n) => {
+            const f = n && n.$flash;
+            if (!f) return true;
+            try {
+                if (!flashVisible(f)) return true;
+                if (sceneSkipDenied(f)) return false;
+                if (fastForwardClip(f)) skipped += 1;
+            } catch { /* ignore */ }
+            return true;
+        });
+        return skipped;
+    }
+
+    // Отладка: какие анимации реально играют в момент старта поиска. Строка
+    // в консоли помогает понять, что именно игра проигрывает после клика.
+    function describeSceneAnims() {
+        const stage = getStage();
+        if (!stage) return [];
+        const out = [];
+        walkNodes(stage, (n) => {
+            const f = n && n.$flash;
+            if (!f) return true;
+            try {
+                if (!flashVisible(f)) return true;
+                const total = Math.floor(Number(f.totalFrames) || 0);
+                const playing = f.$playing === true || f.isPlaying === true;
+                if (!playing || total <= 1) return true;
+                const nm = typeof f.$name === 'string' && f.$name ? f.$name : '(no name)';
+                out.push(nm + ' ' + (Number(f.currentFrame) || 0) + '/' + total);
+                if (out.length >= 80) return false;
+            } catch { /* ignore */ }
+            return true;
+        });
+        return out;
+    }
+
     function clipScriptFrames(f) {
         const frames = new Set();
         try {
@@ -6339,10 +6428,11 @@ if (__S777.enabled('janken')) {
     function updateTavernWindows(moraVis) {
         const now = Date.now();
         if (moraVis) state.searchUntil = 0;
-        const listVis = !!(findVisibleNamed('mc_MornBtn_0') || findVisibleNamed('mc_moraBtn_0'));
+        const listVis = heroListVisible();
         if (listVis) {
             if (!state.listWasVisible) state.listRevealUntil = now + 2600;
             state.listWasVisible = true;
+            state.listSeenAt = now;
         } else {
             if (state.listWasVisible && !moraVis) state.searchUntil = now + 5000;
             state.listWasVisible = false;
@@ -6357,8 +6447,11 @@ if (__S777.enabled('janken')) {
         const now = Date.now();
         const broad = searchWindow();
         if (!broad && !tavernAnimWindow() && !inTavernContext()) return;
-        if (now - state.skipTavernAt < (broad ? 60 : 300)) return;
+        if (now - state.skipTavernAt < (broad ? 80 : 300)) return;
         state.skipTavernAt = now;
+        // В окне поиска имя анимации неизвестно (и у клипов может не быть
+        // имени вообще) — прокручиваем всю сцену, кроме рук и эффекта.
+        if (broad) { skipSceneAnimations(); return; }
         const map = indexFor();
         if (!map) return;
         for (const [name, nodes] of map) {
@@ -7055,6 +7148,34 @@ if (__S777.enabled('janken')) {
         return String(stack || '').indexOf('SetMoraResult') >= 0;
     }
 
+    // «Мгновенный поиск»: выбор противника — это не клип, а цепочка
+    // ft-таймеров самой игры (TProcessorWindowTavernHeroList):
+    //   StartRandomChoose() -> ft(..., 250), пока не переберёт 3 x 3 вариантов;
+    //   EndShow()           -> ft(..., 1000).
+    // Прокрутка клипов такие таймеры не ловит, поэтому в окне «список залов
+    // открыт, окно моры ещё не показано» схлопываем их в 0 мс.
+    const SEARCH_TIMER_METHODS = ['StartRandomChoose', 'EndShow'];
+    let searchTimerHits = 0;
+
+    function tavernSearchTimerWindow() {
+        // Пока открыто окно моры (раунд/результат) — не вмешиваемся.
+        if (state.wasVisible || state.pendingResult) return false;
+        const now = Date.now();
+        if (state.listWasVisible) return true;
+        // tick обновляет флаги раз в 60 мс: список может быть уже открыт, но
+        // ещё не отмечен. listSeenAt/searchUntil закрывают этот зазор.
+        if (state.listSeenAt > 0 && now - state.listSeenAt < 500) return true;
+        return now < state.searchUntil;
+    }
+
+    function isSearchTimerStack(stack) {
+        const s = String(stack || '');
+        for (let i = 0; i < SEARCH_TIMER_METHODS.length; i++) {
+            if (s.indexOf(SEARCH_TIMER_METHODS[i]) >= 0) return true;
+        }
+        return false;
+    }
+
     let timerHookWrapper = null;
     let timerHookAttempts = 0;
     let timerHookNextTry = 0;
@@ -7082,6 +7203,21 @@ if (__S777.enabled('janken')) {
                         const args = Array.prototype.slice.call(arguments);
                         args[1] = 0;
                         return nativeSetTimeout.apply(win, args);
+                    }
+                }
+                // «Мгновенный поиск»: цепочка таймеров выбора противника
+                // (StartRandomChoose/EndShow) — единственное, что нельзя
+                // прокрутить как клип. Стек снимаем только пока открыт список
+                // залов и не показана мора, иначе это лишний расход.
+                if (cfg.fastSearch && typeof fn === 'function' && Number(delay) > 0
+                    && tavernSearchTimerWindow()) {
+                    const searchStack = String(new Error().stack || '');
+                    if (isSearchTimerStack(searchStack)) {
+                        const searchArgs = Array.prototype.slice.call(arguments);
+                        searchArgs[1] = 0;
+                        searchTimerHits += 1;
+                        if (searchTimerHits === 1) log('tavern search timer: ' + delay + ' ms -> 0 ms');
+                        return nativeSetTimeout.apply(win, searchArgs);
                     }
                 }
                 // «старт» убирает паузу, чтобы сразу начать новый забег;
@@ -7184,6 +7320,7 @@ if (__S777.enabled('janken')) {
         log('init', location.href);
         installTimerHook();
         installRendererHook();
+        installCanvasClickWatch();
         hookWebSocket();
         ensurePanel();
         // Переключение языка в хабе просто перерисовывает подписи панели:
@@ -7233,6 +7370,7 @@ if (__S777.enabled('janken')) {
                 isMoraVisible, moraInputEnabled, chooseHand,
                 SOULS, soulById, setSoul,
                 shouldSpeedUpMoraReturn, fastForwardClip, clipScriptFrames, skipMoraClips,
+                tavernSearchTimerWindow, isSearchTimerStack,
                 tavernAnimWindow, searchWindow, inTavernContext, skipTavernClips, updateTavernWindows, isSkippableAnimName,
                 CipherSession, splitPackets, readU32BE,
                 setRenderer: (r) => { state.renderer = r || null; state.canvas = (r && r.canvas) || null; state.idx = null; state.idxStage = null; },
