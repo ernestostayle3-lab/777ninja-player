@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         777Ninja Player Pack (Battle Skip + Janken + Speed)
 // @namespace    https://777ninja.net/
-// @version      5.3.0
+// @version      5.3.1
 // @description  All-in-one player pack: free battle skip (+ auto-skip), Blue & Purple Soul Janken helper (stats, auto-play, instant hands, instant opponent search), a Blue/Purple tavern switch with saved state and game speed-up (Speedhack: timers, animations, cache). Shared menu with EN/RU.
 // @match        https://777ninja.net/*
 // @match        http://777ninja.net/*
@@ -24,7 +24,7 @@
 const __S777 = (() => {
     'use strict';
 
-    const VERSION = '5.3.0';
+    const VERSION = '5.3.1';
     // Совместимые ключи хранения: флаги модулей и настройки хаба.
     const STORE_KEY = 's777_features_v2';
     const PREFS_KEY = 's777_hub_prefs_v1';
@@ -5193,7 +5193,7 @@ if (__S777.enabled('janken')) {
             anim: 'No animations',
             animHint: 'Play hand and result animations instantly (0 ms).',
             search: 'Instant search',
-            searchHint: 'Skip the opponent search: animations and pick timers (250/1000 ms).',
+            searchHint: 'Skip the opponent search: animations and pick timers (250/1000 ms). May lag slightly.',
             waiting: 'Waiting for the game',
             round: 'Round {n}/3',
             renderNone: 'Waiting for the tavern screen',
