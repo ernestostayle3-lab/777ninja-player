@@ -5653,6 +5653,7 @@ if (__S777.enabled('janken')) {
         listRevealUntil: 0,   // окно «список залов только появился»
         moraRevealUntil: 0,   // окно «окно моры только появилось»
         searchUntil: 0,       // окно «идёт поиск/старт забега»
+        skipTavernAt: 0,      // троттлинг скана тавернских клипов
         instantOps: false,   // сейчас прокручиваем кадры анимации -> delay-опа в 0 мс
         wsHooked: false,
         rendererHooked: false,
@@ -6089,12 +6090,28 @@ if (__S777.enabled('janken')) {
     // моры игра проигрывает отдельные анимации. В эти короткие окна мы
     // прокручиваем все играющие клипы таверны, чтобы не ждать впустую.
     // Руки и служебные клипы не трогаем: их кадр важен для клика/статистики.
+    // Остальные клипы берём только «тавернские» по имени — так поиск не
+    // задевает анимации лобби и других экранов.
     const INSTANT_SKIP_DENY = [/^mc_mora_[0-2]$/, /^mc_handDown$/, /^mc_dialogue$/];
+    const TAVERN_ANIM_RE = /(?:mora|morn|tavern|soul|janken|match|search|find|opponent|rival|enemy|shuffle|slot|reel|spinner|random|card)/i;
 
+    function isSkipDeniedName(name) {
+        for (const re of INSTANT_SKIP_DENY) { if (re.test(name)) return true; }
+        return false;
+    }
+
+    // Имя «тавернского» клипа: такие можно прокручивать в любой момент.
     function isSkippableAnimName(name) {
         if (typeof name !== 'string' || !name) return false;
-        for (const re of INSTANT_SKIP_DENY) { if (re.test(name)) return false; }
-        return true;
+        if (!TAVERN_ANIM_RE.test(name)) return false;
+        return !isSkipDeniedName(name);
+    }
+
+    // В коротком окне поиска допускаем и клипы без «тавернского» имени:
+    // анимация поиска может называться как угодно. Руки всё равно не трогаем.
+    function isAnySkippableAnimName(name) {
+        if (typeof name !== 'string' || !name) return false;
+        return !isSkipDeniedName(name);
     }
 
     function tavernAnimWindow() {
@@ -6104,9 +6121,8 @@ if (__S777.enabled('janken')) {
     }
 
     function shouldFastFinishClip(name) {
-        if (!cfg.fastAnim) return false;
-        if (MORA_ANIM_NAMES.indexOf(name) >= 0) return true;
-        return tavernAnimWindow() && isSkippableAnimName(name);
+        if (MORA_ANIM_NAMES.indexOf(name) >= 0) return !!cfg.fastAnim;
+        return !!cfg.fastSearch && isSkippableAnimName(name);
     }
 
     function clipScriptFrames(f) {
@@ -6299,19 +6315,29 @@ if (__S777.enabled('janken')) {
             if (!state.listWasVisible) state.listRevealUntil = now + 2600;
             state.listWasVisible = true;
         } else {
-            if (state.listWasVisible && !moraVis) state.searchUntil = now + 5000;
+            if (state.listWasVisible && !moraVis && cfg.autoStart) state.searchUntil = now + 5000;
             state.listWasVisible = false;
         }
     }
 
-    // Прокручиваем все видимые играющие клипы таверны в окне поиска. Имена
-    // клипов, которые трогать нельзя (руки, служебные узлы), отсекаются.
+    // Прокручиваем видимые играющие клипы таверны. В обычном режиме берём
+    // только клипы с «тавернским» именем; в окне поиска — любые, кроме рук и
+    // служебных узлов, потому что имя анимации поиска заранее неизвестно.
     function skipTavernClips() {
-        if (!tavernAnimWindow()) return;
+        if (!cfg.fastSearch) return;
+        const now = Date.now();
+        const broad = tavernAnimWindow();
+        if (now - state.skipTavernAt < (broad ? 60 : 300)) return;
+        state.skipTavernAt = now;
         const map = indexFor();
         if (!map) return;
         for (const [name, nodes] of map) {
-            if (!nodes || !nodes.length || !isSkippableAnimName(name)) continue;
+            if (!nodes || !nodes.length) continue;
+            // Эффекты рук/результата — зона «Без анимаций», у них свой путь
+            // (skipMoraClips + endMovie), здесь их не трогаем.
+            if (MORA_ANIM_NAMES.indexOf(name) >= 0) continue;
+            const allowed = broad ? isAnySkippableAnimName(name) : isSkippableAnimName(name);
+            if (!allowed) continue;
             for (const n of nodes) {
                 const f = n && n.$flash;
                 if (!f) continue;
@@ -6566,6 +6592,8 @@ if (__S777.enabled('janken')) {
             state.autoStartAt = Date.now();
             state.autoStartTries += 1;
             state.lastError = '';
+            // Точное окно поиска: мы сами нажали зал, сейчас пойдёт анимация.
+            state.searchUntil = Date.now() + 5000;
             log('auto-start: ' + (btn.$flash?.$name || 'start') + ' (try ' + state.autoStartTries + ')');
         }
     }
