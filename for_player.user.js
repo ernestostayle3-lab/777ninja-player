@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         777Ninja Player Pack (Battle Skip + Janken + Speed)
 // @namespace    https://777ninja.net/
-// @version      5.0.0
-// @description  All-in-one player pack: free battle skip (+ auto-skip), Blue Soul Janken helper (stats, auto-play, instant animations) and game speed-up (Speedhack: timers, animations, cache). Shared menu with EN/RU.
+// @version      5.2.0
+// @description  All-in-one player pack: free battle skip (+ auto-skip), Blue & Purple Soul Janken helper (stats, auto-play, instant hand/search animations), a Blue/Purple tavern switch with saved state and game speed-up (Speedhack: timers, animations, cache). Shared menu with EN/RU.
 // @match        https://777ninja.net/*
 // @match        http://777ninja.net/*
 // @match        https://*.777ninja.net/*
@@ -19,14 +19,12 @@
 // @grant        GM_unregisterMenuCommand
 // @grant        GM_addValueChangeListener
 // @grant        GM_addElement
-// @downloadURL  https://raw.githubusercontent.com/ernestostayle3-lab/777ninja-player/main/for_player.user.js
-// @updateURL    https://raw.githubusercontent.com/ernestostayle3-lab/777ninja-player/main/for_player.user.js
 // ==/UserScript==
 
 const __S777 = (() => {
     'use strict';
 
-    const VERSION = '5.0.0';
+    const VERSION = '5.2.0';
     // Совместимые ключи хранения: флаги модулей и настройки хаба.
     const STORE_KEY = 's777_features_v2';
     const PREFS_KEY = 's777_hub_prefs_v1';
@@ -238,11 +236,11 @@ const __S777 = (() => {
             text: {
                 en: {
                     label: 'Tavern', short: 'Tavern',
-                    desc: 'Stats, instant animations and auto-play in the Blue Soul tavern.',
+                    desc: 'Stats, instant animations and auto-play in the Blue and Purple Soul taverns. Instant opponent search.',
                 },
                 ru: {
                     label: 'Таверна', short: 'Таверна',
-                    desc: 'Статистика, мгновенные анимации и авто-игра в таверне Blue Soul.',
+                    desc: 'Статистика, мгновенные анимации и авто-игра в тавернах Blue Soul и Purple Soul. Мгновенный поиск оппонентов.',
                 },
             },
         },
@@ -601,6 +599,22 @@ const __S777 = (() => {
         '.s777-seg button{flex:1 1 0;min-height:28px;padding:0 5px;border:0;border-radius:6px;background:transparent;color:var(--s777-muted);font-size:11px;font-weight:600;white-space:nowrap;}',
         '.s777-seg button:hover{color:var(--s777-text);}',
         '.s777-seg button[aria-pressed="true"]{background:var(--s777-window);color:var(--s777-text);box-shadow:0 1px 2px rgba(0,0,0,.2);}',
+        '.s777-field.s777-soul-field{gap:7px;}',
+        '.s777-soul-seg{display:flex;gap:6px;}',
+        '.s777-soul-btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;flex:1 1 0;min-height:34px;padding:0 8px;border-radius:9px;',
+        'border:1px solid var(--s777-line);background:var(--s777-card);color:var(--s777-text-2);font-size:11.5px;font-weight:700;letter-spacing:.2px;',
+        'appearance:none;-webkit-appearance:none;transition:border-color .15s ease,background .15s ease,box-shadow .15s ease,color .15s ease;}',
+        '.s777-soul-btn:hover{border-color:var(--s777-line-hi);color:var(--s777-text);}',
+        '.s777-soul-dot{width:9px;height:9px;border-radius:999px;flex:0 0 auto;transition:box-shadow .15s ease;}',
+        '.s777-soul-btn.blue .s777-soul-dot{background:#4d8bff;}',
+        '.s777-soul-btn.purple .s777-soul-dot{background:#a855f7;}',
+        '.s777-soul-btn.blue[aria-pressed="true"]{color:var(--s777-text);border-color:rgba(77,139,255,.6);',
+        'background:linear-gradient(180deg,rgba(77,139,255,.22),rgba(77,139,255,.05));box-shadow:0 0 0 1px rgba(77,139,255,.3) inset,0 0 14px rgba(77,139,255,.22);}',
+        '.s777-soul-btn.purple[aria-pressed="true"]{color:var(--s777-text);border-color:rgba(168,85,247,.6);',
+        'background:linear-gradient(180deg,rgba(168,85,247,.22),rgba(168,85,247,.05));box-shadow:0 0 0 1px rgba(168,85,247,.3) inset,0 0 14px rgba(168,85,247,.22);}',
+        '.s777-soul-btn.blue[aria-pressed="true"] .s777-soul-dot{box-shadow:0 0 0 3px rgba(77,139,255,.22);}',
+        '.s777-soul-btn.purple[aria-pressed="true"] .s777-soul-dot{box-shadow:0 0 0 3px rgba(168,85,247,.22);}',
+        '.s777-soul-field .s777-toggle-hint{margin:0;}',
         '.s777-field{display:flex;flex-direction:column;gap:6px;}',
         '.s777-field-label{color:var(--s777-text-2);font-size:11px;font-weight:600;}',
         '.s777-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:32px;padding:0 12px;border-radius:8px;',
@@ -652,12 +666,12 @@ const __S777 = (() => {
         '.s777-module{display:flex;flex-direction:column;gap:10px;min-width:0;}',
         '.s777-screen{display:flex;flex-direction:column;gap:10px;min-width:0;}',
         '@media (max-width:420px){.s777-title{font-size:12.5px;}}',
-        '@media (pointer:coarse){.s777-pill,.s777-icon,.s777-tab,.s777-btn,.s777-preset,.s777-mini-btn,.s777-lang-btn,.s777-seg button{min-height:38px;}',
+        '@media (pointer:coarse){.s777-pill,.s777-icon,.s777-tab,.s777-btn,.s777-preset,.s777-mini-btn,.s777-lang-btn,.s777-soul-btn,.s777-seg button{min-height:38px;}',
         '.s777-grip[data-dir="n"],.s777-grip[data-dir="s"]{height:12px;}.s777-grip[data-dir="e"],.s777-grip[data-dir="w"]{width:12px;}',
         '.s777-grip[data-dir="ne"],.s777-grip[data-dir="nw"],.s777-grip[data-dir="se"],.s777-grip[data-dir="sw"]{width:20px;height:20px;}}',
         '@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;}}',
         '@media (forced-colors:active){.s777-window,.s777-card,.s777-toggle,.s777-empty,.s777-details{background:Canvas;color:CanvasText;border:1px solid CanvasText;}',
-        '.s777-pill,.s777-btn,.s777-tab,.s777-preset,.s777-icon,.s777-lang,.s777-mini-btn{background:ButtonFace;color:ButtonText;border:1px solid ButtonBorder;}',
+        '.s777-pill,.s777-btn,.s777-tab,.s777-preset,.s777-icon,.s777-lang,.s777-mini-btn,.s777-soul-btn{background:ButtonFace;color:ButtonText;border:1px solid ButtonBorder;}',
         '.s777-tab[aria-selected="true"],.s777-preset.active,.s777-lang-btn[aria-pressed="true"]{background:Highlight;color:HighlightText;border-color:Highlight;}}',
     ].join('');
 
@@ -5055,7 +5069,7 @@ if (__S777.enabled('speedhack')) {
 }
 
 // =====================================================================
-// Встроенный модуль: Blue Soul Janken (janken.user.js) — флаг «janken»
+// Встроенный модуль: Blue & Purple Soul Janken (janken.user.js) — флаг «janken»
 // =====================================================================
 if (__S777.enabled('janken')) {
 /*
@@ -5077,6 +5091,12 @@ if (__S777.enabled('janken')) {
  * 5. Анимации окна моры (mc_moraEffect/movie_icon) прокручиваются за 0 мс:
  *    перехватываются gotoAndPlay и delay-опа кадров, скрипты игры
  *    (playTalk/endMovie) выполняются, а видимой анимации нет.
+ * 6. Зал таверны (Blue/Purple Soul) выбирается в панели: авто-старт жмёт
+ *    кнопку зала mc_MornBtn_<slot> (0 — Blue, 1 — Purple). Выбор сохраняется
+ *    в настройках и применяется сразу, без перезагрузки.
+ * 7. Анимация поиска оппонентов гасится отдельным окном «Мгновенный поиск»:
+ *    при появлении списка залов и между кликом и окном моры все играющие
+ *    клипы таверны прокручиваются в конец (руки/служебные клипы не трогаем).
  *
  * ВАЖНО (честно): сервер присылает только «победил/проиграл». Выбранная рука
  * в пакет не попадает (OnMoraClick всегда пишет writeByte(0)), а рука
@@ -5158,12 +5178,19 @@ if (__S777.enabled('janken')) {
     const I18N = {
         en: {
             title: 'Tavern',
+            soul: 'Soul',
+            soulHint: 'Which soul auto-start enters. The choice is saved.',
+            soulBlue: 'Blue Soul',
+            soulPurple: 'Purple Soul',
+            soulMissing: '{name} button not found',
             auto: 'Auto-click hand',
             autoHint: 'Press a hand automatically when it is your turn.',
             start: 'Auto-start',
             startHint: 'Starts a new run by itself. Spends resources.',
             anim: 'No animations',
             animHint: 'Play hand and result animations instantly (0 ms).',
+            search: 'Instant search',
+            searchHint: 'Skip the opponent-search animation in the tavern.',
             waiting: 'Waiting for the game',
             round: 'Round {n}/3',
             renderNone: 'Waiting for the tavern screen',
@@ -5183,12 +5210,19 @@ if (__S777.enabled('janken')) {
         },
         ru: {
             title: 'Таверна',
+            soul: 'Зал',
+            soulHint: 'В какой зал заходит авто-старт. Выбор запоминается.',
+            soulBlue: 'Blue Soul',
+            soulPurple: 'Purple Soul',
+            soulMissing: 'Кнопка «{name}» не найдена',
             auto: 'Авто-клик руки',
             autoHint: 'Жать руку автоматически, когда придёт очередь.',
             start: 'Авто-старт',
             startHint: 'Сам начинает новый забег. Тратит ресурсы.',
             anim: 'Без анимаций',
             animHint: 'Прокручивать анимации рук и результата мгновенно (0 мс).',
+            search: 'Мгновенный поиск',
+            searchHint: 'Пропускать анимацию поиска оппонентов в таверне.',
             waiting: 'Ожидание игры',
             round: 'Раунд {n}/3',
             renderNone: 'Ждём экран таверны',
@@ -5259,6 +5293,7 @@ if (__S777.enabled('janken')) {
             let text = '';
             if (!state.renderer) { level = 'wait'; text = t('renderNone'); }
             else if (state.lastError) { level = 'wait'; text = state.lastError; }
+            else if (state.soulNote && cfg.autoStart) { level = 'wait'; text = state.soulNote; }
             else if (state.active && !state.ended) {
                 const nextHero = state.heroes[state.rounds];
                 text = autoMode()
@@ -5286,6 +5321,10 @@ if (__S777.enabled('janken')) {
     const MORA_MODE_TEN = 2;
     const MORA_MODE_TEN_WIN = 3;
     const MORA_MODE_VIOLENT = 4;
+
+    // Режимы, в которых реально идёт игра руками. TEN_WIN — экран награды,
+    // там авто-клик не нужен.
+    const PLAYABLE_MODES = [MORA_MODE_NORMAL, MORA_MODE_ADVANCE, MORA_MODE_TEN, MORA_MODE_VIOLENT];
 
     // ==JANKEN-CIPHER-BEGIN==
     const PACKET_KEY = 3346777707;
@@ -5482,10 +5521,24 @@ if (__S777.enabled('janken')) {
     const LS_CFG = 'ninja777_janken_cfg_v1';
     const LS_POS = 'ninja777_janken_pos_v1';
 
+    // Два зала таверны: Blue Soul и Purple Soul. На экране списка каждый зал —
+    // отдельная кнопка mc_MornBtn_N (N — позиция в списке). Blue Soul первая,
+    // Purple Soul вторая. Если игра переставит залы, достаточно поправить slot.
+    const SOULS = [
+        { id: 'blue', slot: 0, labelKey: 'soulBlue' },
+        { id: 'purple', slot: 1, labelKey: 'soulPurple' },
+    ];
+    function soulById(id) {
+        for (const s of SOULS) { if (s.id === id) return s; }
+        return SOULS[0];
+    }
+
     const defaultCfg = {
         auto: false,
-        autoStart: false,    // жать «Blue Soul» в списке героев (тратит ресурсы)
+        autoStart: false,    // жать выбранный зал в списке героев (тратит ресурсы)
         fastAnim: true,      // прокручивать анимации джянкена мгновенно
+        fastSearch: true,    // пропускать анимацию поиска оппонентов
+        soul: 'blue',        // выбранный зал: 'blue' | 'purple'
     };
 
     function loadJSON(key, fallback) {
@@ -5527,6 +5580,8 @@ if (__S777.enabled('janken')) {
     })();
 
     const cfg = Object.assign({}, defaultCfg, loadJSON(LS_CFG, {}));
+    // Старые настройки не знают про зал — по умолчанию Blue Soul.
+    if (cfg.soul !== 'blue' && cfg.soul !== 'purple') cfg.soul = 'blue';
 
     let saveTimer = 0;
     function saveStatsSoon() {
@@ -5584,6 +5639,7 @@ if (__S777.enabled('janken')) {
         renderer: null,
         canvas: null,
         lastError: '',
+        soulNote: '',        // выбранный зал не найден в списке героев
         idxAt: 0,
         idxStage: null,
         idxChildren: null,
@@ -5593,6 +5649,10 @@ if (__S777.enabled('janken')) {
         autoStartAt: 0,
         autoStartTries: 0,
         heroListShown: false,
+        listWasVisible: false,
+        listRevealUntil: 0,   // окно «список залов только появился»
+        moraRevealUntil: 0,   // окно «окно моры только появилось»
+        searchUntil: 0,       // окно «идёт поиск/старт забега»
         instantOps: false,   // сейчас прокручиваем кадры анимации -> delay-опа в 0 мс
         wsHooked: false,
         rendererHooked: false,
@@ -5605,12 +5665,13 @@ if (__S777.enabled('janken')) {
         // IsMoraWin в списке — это уже пройденные герои (прогресс забега),
         // FMoraTimes в SetMoraData стартует ровно с их количества.
         state.rounds = heroes.reduce((n, h) => n + (h.isWin ? 1 : 0), 0);
-        state.active = state.mode === MORA_MODE_NORMAL || state.mode === MORA_MODE_ADVANCE;
+        state.active = PLAYABLE_MODES.indexOf(state.mode) >= 0;
         state.ended = !state.active || state.rounds >= 3;
         state.sessionAt = Date.now();
         state.pendingHand = 0;
         state.pendingResult = null;
         state.autoStartTries = 0;
+        state.soulNote = '';
         log('session', state.mode, state.heroes, 'already won', state.rounds);
         updatePanel();
     }
@@ -6024,6 +6085,30 @@ if (__S777.enabled('janken')) {
     // (прятанье эффекта, смена NPC) успевают выполниться.
     const MORA_ANIM_NAMES = ['mc_moraEffect', 'movie_icon'];
 
+    // «Поиск оппонентов»: перед списком залов и между выбором зала и окном
+    // моры игра проигрывает отдельные анимации. В эти короткие окна мы
+    // прокручиваем все играющие клипы таверны, чтобы не ждать впустую.
+    // Руки и служебные клипы не трогаем: их кадр важен для клика/статистики.
+    const INSTANT_SKIP_DENY = [/^mc_mora_[0-2]$/, /^mc_handDown$/, /^mc_dialogue$/];
+
+    function isSkippableAnimName(name) {
+        if (typeof name !== 'string' || !name) return false;
+        for (const re of INSTANT_SKIP_DENY) { if (re.test(name)) return false; }
+        return true;
+    }
+
+    function tavernAnimWindow() {
+        if (!cfg.fastSearch) return false;
+        const now = Date.now();
+        return now < state.listRevealUntil || now < state.moraRevealUntil || now < state.searchUntil;
+    }
+
+    function shouldFastFinishClip(name) {
+        if (!cfg.fastAnim) return false;
+        if (MORA_ANIM_NAMES.indexOf(name) >= 0) return true;
+        return tavernAnimWindow() && isSkippableAnimName(name);
+    }
+
     function clipScriptFrames(f) {
         const frames = new Set();
         try {
@@ -6119,7 +6204,7 @@ if (__S777.enabled('janken')) {
             const wrapped = function jankenGotoAndPlay() {
                 const res = orig.apply(this, arguments);
                 try {
-                    if (cfg.fastAnim && this && MORA_ANIM_NAMES.indexOf(this.$name) >= 0) {
+                    if (this && shouldFastFinishClip(this.$name)) {
                         scheduleClipFinish(this);
                     }
                 } catch { /* ignore */ }
@@ -6144,7 +6229,7 @@ if (__S777.enabled('janken')) {
                     const prev = state.instantOps;
                     let fast = false;
                     try {
-                        fast = cfg.fastAnim && this && MORA_ANIM_NAMES.indexOf(this.$name) >= 0;
+                        fast = !!this && shouldFastFinishClip(this.$name);
                     } catch { /* ignore */ }
                     if (fast) state.instantOps = true;
                     try {
@@ -6173,7 +6258,8 @@ if (__S777.enabled('janken')) {
 
     function scheduleClipFinish(f) {
         const run = () => {
-            if (!cfg.fastAnim) return;
+            // Решение уже принято shouldFastFinishClip(): не перепроверяем
+            // fastAnim, иначе «Мгновенный поиск» не работал бы без «Без анимаций».
             try { fastForwardClip(f); } catch { /* ignore */ }
         };
         try {
@@ -6198,6 +6284,42 @@ if (__S777.enabled('janken')) {
             if (!n || !n.$flash) continue;
             ensureClipHook(n.$flash);
             fastForwardClip(n.$flash);
+        }
+    }
+
+    // Отслеживаем два коротких окна, в которых игра играет «поиск»:
+    //  1) только что появился список залов (анимация появления оппонентов);
+    //  2) список залов исчез, а окно моры ещё не открылось (поиск/старт).
+    // Второе окно гасится, как только появились руки или истекло время.
+    function updateTavernWindows(moraVis) {
+        const now = Date.now();
+        if (moraVis) state.searchUntil = 0;
+        const listVis = !!(findVisibleNamed('mc_MornBtn_0') || findVisibleNamed('mc_moraBtn_0'));
+        if (listVis) {
+            if (!state.listWasVisible) state.listRevealUntil = now + 2600;
+            state.listWasVisible = true;
+        } else {
+            if (state.listWasVisible && !moraVis) state.searchUntil = now + 5000;
+            state.listWasVisible = false;
+        }
+    }
+
+    // Прокручиваем все видимые играющие клипы таверны в окне поиска. Имена
+    // клипов, которые трогать нельзя (руки, служебные узлы), отсекаются.
+    function skipTavernClips() {
+        if (!tavernAnimWindow()) return;
+        const map = indexFor();
+        if (!map) return;
+        for (const [name, nodes] of map) {
+            if (!nodes || !nodes.length || !isSkippableAnimName(name)) continue;
+            for (const n of nodes) {
+                const f = n && n.$flash;
+                if (!f) continue;
+                try {
+                    if (!flashVisible(f)) continue;
+                    fastForwardClip(f);
+                } catch { /* ignore */ }
+            }
         }
     }
 
@@ -6329,26 +6451,65 @@ if (__S777.enabled('janken')) {
         return !!(cfg.auto || cfg.autoStart);
     }
 
-    // В декомпилированном коде кнопки называются mc_MornBtn_0..4 (опечатка
-    // игры, не mc_moraBtn). Старое имя оставлено как запасной вариант.
-    const START_BTN_NAMES = ['mc_MornBtn_0', 'mc_moraBtn_0'];
+    // Переключение зала: выбор сохраняется в LS_CFG и сразу влияет на
+    // авто-старт. Статистика общая — она по героям, а не по залам.
+    function setSoul(id) {
+        const soul = soulById(id);
+        if (cfg.soul === soul.id) return;
+        cfg.soul = soul.id;
+        saveJSON(LS_CFG, cfg);
+        state.heroListShown = false;
+        state.autoStartTries = 0;
+        state.autoStartAt = 0;
+        state.soulNote = '';
+        updatePanel();
+        log('soul: ' + soul.id + ' (slot ' + soul.slot + ')');
+    }
+
+    // В декомпилированном коде кнопки залов называются mc_MornBtn_0..4
+    // (опечатка игры, не mc_moraBtn). Старое имя оставлено как запасной
+    // вариант, а номер — это позиция зала в списке: Blue Soul = 0,
+    // Purple Soul = 1 (см. SOULS).
+    const START_BTN_PREFIXES = ['mc_MornBtn_', 'mc_moraBtn_'];
+    const START_BTN_SLOTS = 8;
     // Авто-старт: первый клик — сразу, как только показался список героев.
     // Повторы — только если клик не сработал; лимит — чтобы не спамить.
     const AUTO_START_RETRY_MS = 600;
     const AUTO_START_MAX_TRIES = 6;
 
+    function visibleStartButtons() {
+        const seen = new Set();
+        const out = [];
+        for (const prefix of START_BTN_PREFIXES) {
+            for (let i = 0; i < START_BTN_SLOTS; i++) {
+                if (seen.has(i)) continue;
+                const node = findVisibleNamed(prefix + i);
+                if (node) { seen.add(i); out.push({ slot: i, name: prefix + i, node }); }
+            }
+        }
+        return out;
+    }
+
     function findStartButton() {
-        for (const name of START_BTN_NAMES) {
-            const btn = findVisibleNamed(name);
-            if (btn) return btn;
+        const soul = soulById(cfg.soul);
+        const buttons = visibleStartButtons();
+        for (const b of buttons) {
+            if (b.slot === soul.slot) return b.node;
+        }
+        // Запасной вариант: если в списке всего два зала, а ожидаемый слот не
+        // совпал — Purple Soul это единственный зал, кроме первого.
+        if (soul.slot !== 0 && buttons.length === 2) {
+            const other = buttons.find((b) => b.slot !== 0);
+            if (other) return other.node;
         }
         return null;
     }
 
     function heroListVisible() {
-        for (let i = 0; i < 5; i++) {
-            if (findVisibleNamed('mc_MornBtn_' + i)) return true;
-            if (findVisibleNamed('mc_moraBtn_' + i)) return true;
+        for (const prefix of START_BTN_PREFIXES) {
+            for (let i = 0; i < START_BTN_SLOTS; i++) {
+                if (findVisibleNamed(prefix + i)) return true;
+            }
         }
         return false;
     }
@@ -6361,11 +6522,13 @@ if (__S777.enabled('janken')) {
         if (isMoraVisible()) {
             state.heroListShown = false;
             state.autoStartTries = 0;
+            state.soulNote = '';
             return;
         }
         if (!heroListVisible()) {
             state.heroListShown = false;
             state.autoStartTries = 0;
+            state.soulNote = '';
             return;
         }
         // Список появился заново: счётчики прошлого забега не должны мешать,
@@ -6374,6 +6537,12 @@ if (__S777.enabled('janken')) {
             state.heroListShown = true;
             state.autoStartTries = 0;
             state.autoStartAt = 0;
+            // Один раз на появление списка: какие залы реально видит игра.
+            // Помогает проверить слот, если Purple Soul окажется не на 1.
+            try {
+                const seen = visibleStartButtons();
+                if (seen.length) log('soul list: ' + seen.map((b) => b.name).join(', '));
+            } catch { /* ignore */ }
         }
         // Ограничение только против «залипания»: если кнопка не сработала
         // (нет ресурсов, окно задизейблено), не долбим её бесконечно.
@@ -6382,7 +6551,17 @@ if (__S777.enabled('janken')) {
         // в двойной клик, пока сервер не прислал ответ.
         if (Date.now() - state.autoStartAt < AUTO_START_RETRY_MS) return;
         const btn = findStartButton();
-        if (!btn) return;
+        if (!btn) {
+            // Выбранного зала нет в списке (например, он ещё не открыт) —
+            // не жмём чужой зал, просто показываем подсказку в панели.
+            const note = t('soulMissing', { name: t(soulById(cfg.soul).labelKey) });
+            if (state.soulNote !== note) {
+                state.soulNote = note;
+                log(note + ' (slot ' + soulById(cfg.soul).slot + ')');
+            }
+            return;
+        }
+        if (state.soulNote) state.soulNote = '';
         if (clickNode(btn)) {
             state.autoStartAt = Date.now();
             state.autoStartTries += 1;
@@ -6433,6 +6612,7 @@ if (__S777.enabled('janken')) {
     let autoEl = null;
     let autoStartEl = null;
     let animEl = null;
+    let searchEl = null;
 
     function fmtPct(n, d) {
         if (!d) return '—';
@@ -6479,6 +6659,9 @@ if (__S777.enabled('janken')) {
             } else if (state.lastError) {
                 text = state.lastError;
                 cls += ' wait';
+            } else if (state.soulNote && cfg.autoStart) {
+                text = state.soulNote;
+                cls += ' wait';
             } else if (state.ended) {
                 text = t('ended');
                 cls += ' ok';
@@ -6522,6 +6705,12 @@ if (__S777.enabled('janken')) {
         if (autoEl) autoEl.checked = !!cfg.auto;
         if (autoStartEl) autoStartEl.checked = !!cfg.autoStart;
         if (animEl) animEl.checked = cfg.fastAnim !== false;
+        if (searchEl) searchEl.checked = cfg.fastSearch !== false;
+        try {
+            for (const btn of panel.querySelectorAll('[data-jnk-soul]')) {
+                btn.setAttribute('aria-pressed', btn.getAttribute('data-jnk-soul') === cfg.soul ? 'true' : 'false');
+            }
+        } catch { /* ignore */ }
         pushHud();
     }
 
@@ -6548,6 +6737,18 @@ if (__S777.enabled('janken')) {
         panel = hostDoc.createElement('div');
         panel.className = 's777-screen s777-jnk';
         panel.innerHTML = [
+            '<div class="s777-field s777-soul-field">',
+            '  <span class="s777-field-label" data-jnk-text="soul"></span>',
+            '  <div class="s777-soul-seg" role="group" data-jnk="soulseg">',
+            '    <button type="button" class="s777-soul-btn blue" data-jnk-soul="blue" aria-pressed="false">',
+            '      <span class="s777-soul-dot" aria-hidden="true"></span><span data-jnk-text="soulBlue"></span>',
+            '    </button>',
+            '    <button type="button" class="s777-soul-btn purple" data-jnk-soul="purple" aria-pressed="false">',
+            '      <span class="s777-soul-dot" aria-hidden="true"></span><span data-jnk-text="soulPurple"></span>',
+            '    </button>',
+            '  </div>',
+            '  <span class="s777-toggle-hint" data-jnk-text="soulHint"></span>',
+            '</div>',
             '<div class="s777-list">',
             '  <label class="s777-toggle">',
             '    <span class="s777-toggle-main"><span class="s777-toggle-title" data-jnk-text="auto"></span>',
@@ -6565,6 +6766,12 @@ if (__S777.enabled('janken')) {
             '    <span class="s777-toggle-main"><span class="s777-toggle-title" data-jnk-text="anim"></span>',
             '    <span class="s777-toggle-hint" data-jnk-text="animHint"></span></span>',
             '    <input type="checkbox" data-jnk="anim">',
+            '    <span class="s777-toggle-track" aria-hidden="true"></span>',
+            '  </label>',
+            '  <label class="s777-toggle">',
+            '    <span class="s777-toggle-main"><span class="s777-toggle-title" data-jnk-text="search"></span>',
+            '    <span class="s777-toggle-hint" data-jnk-text="searchHint"></span></span>',
+            '    <input type="checkbox" data-jnk="search">',
             '    <span class="s777-toggle-track" aria-hidden="true"></span>',
             '  </label>',
             '</div>',
@@ -6595,6 +6802,23 @@ if (__S777.enabled('janken')) {
                 '#jnk-mount{box-sizing:border-box}',
                 '#jnk-mount *,#jnk-mount *::before,#jnk-mount *::after{box-sizing:border-box}',
                 '#jnk-mount .s777-list{display:flex;flex-direction:column;gap:6px}',
+                '#jnk-mount .s777-field{display:flex;flex-direction:column;gap:7px}',
+                '#jnk-mount .s777-field-label{color:#aebbd0;font-size:10.5px;font-weight:700}',
+                '#jnk-mount .s777-soul-seg{display:flex;gap:6px}',
+                '#jnk-mount .s777-soul-btn{display:flex;align-items:center;justify-content:center;gap:7px;flex:1 1 0;min-height:36px;' +
+                    'padding:0 8px;border-radius:9px;border:1px solid rgba(148,163,184,.2);background:rgba(255,255,255,.04);' +
+                    'color:#c7d2e4;font-size:11px;font-weight:700;cursor:pointer;appearance:none;-webkit-appearance:none;' +
+                    'transition:border-color .15s ease,background .15s ease,box-shadow .15s ease}',
+                '#jnk-mount .s777-soul-btn:hover{border-color:rgba(148,163,184,.42);color:#e9edf6}',
+                '#jnk-mount .s777-soul-dot{width:9px;height:9px;border-radius:999px;flex:0 0 auto}',
+                '#jnk-mount .s777-soul-btn.blue .s777-soul-dot{background:#4d8bff}',
+                '#jnk-mount .s777-soul-btn.purple .s777-soul-dot{background:#a855f7}',
+                '#jnk-mount .s777-soul-btn.blue[aria-pressed="true"]{border-color:rgba(77,139,255,.6);' +
+                    'background:linear-gradient(180deg,rgba(77,139,255,.22),rgba(77,139,255,.05));box-shadow:0 0 12px rgba(77,139,255,.25)}',
+                '#jnk-mount .s777-soul-btn.purple[aria-pressed="true"]{border-color:rgba(168,85,247,.6);' +
+                    'background:linear-gradient(180deg,rgba(168,85,247,.22),rgba(168,85,247,.05));box-shadow:0 0 12px rgba(168,85,247,.25)}',
+                '#jnk-mount .s777-soul-btn.blue[aria-pressed="true"] .s777-soul-dot{box-shadow:0 0 0 3px rgba(77,139,255,.22)}',
+                '#jnk-mount .s777-soul-btn.purple[aria-pressed="true"] .s777-soul-dot{box-shadow:0 0 0 3px rgba(168,85,247,.22)}',
                 '#jnk-mount .s777-toggle{position:relative;display:flex;align-items:center;gap:9px;min-height:42px;padding:7px 9px;' +
                     'border-radius:10px;background:rgba(255,255,255,.04);border:1px solid rgba(148,163,184,.2);cursor:pointer}',
                 '#jnk-mount .s777-toggle-main{display:flex;flex-direction:column;gap:2px;flex:1 1 auto;min-width:0}',
@@ -6674,6 +6898,15 @@ if (__S777.enabled('janken')) {
         autoEl = panel.querySelector('[data-jnk="auto"]');
         autoStartEl = panel.querySelector('[data-jnk="autostart"]');
         animEl = panel.querySelector('[data-jnk="anim"]');
+        searchEl = panel.querySelector('[data-jnk="search"]');
+
+        const soulSegEl = panel.querySelector('[data-jnk="soulseg"]');
+        if (soulSegEl) {
+            soulSegEl.addEventListener('click', (e) => {
+                const btn = e.target && e.target.closest ? e.target.closest('[data-jnk-soul]') : null;
+                if (btn) setSoul(btn.getAttribute('data-jnk-soul'));
+            });
+        }
 
         autoEl.addEventListener('change', () => {
             cfg.auto = !!autoEl.checked;
@@ -6696,6 +6929,12 @@ if (__S777.enabled('janken')) {
             cfg.fastAnim = !!animEl.checked;
             saveJSON(LS_CFG, cfg);
             if (cfg.fastAnim) skipMoraClips();
+            updatePanel();
+        });
+        searchEl.addEventListener('change', () => {
+            cfg.fastSearch = !!searchEl.checked;
+            saveJSON(LS_CFG, cfg);
+            if (cfg.fastSearch) skipTavernClips();
             updatePanel();
         });
 
@@ -6850,8 +7089,10 @@ if (__S777.enabled('janken')) {
                     state.ended = false;
                 }
                 state.pendingHand = 0;
+                state.moraRevealUntil = Date.now() + 1600;
             }
             state.wasVisible = vis;
+            if (cfg.fastSearch) updateTavernWindows(vis);
             retryTimerHook();
             // Хук ставим заранее, ещё на списке героев (mc_MornBtn_0), чтобы
             // первая же анимация после клика уже была мгновенной.
@@ -6859,6 +7100,7 @@ if (__S777.enabled('janken')) {
             tryAutoStart();
             tryAutoClick();
             skipMoraClips();
+            skipTavernClips();
             ensurePanel();
             // Панель перерисовываем реже, чем опрашиваем игру: таблица —
             // innerHTML, на 60 мс это лишняя нагрузка.
@@ -6904,7 +7146,8 @@ if (__S777.enabled('janken')) {
             const api = {
                 getStats: () => JSON.parse(JSON.stringify(stats)),
                 reset: () => { stats.heroes = {}; saveStatsSoon(); },
-                getState: () => ({ mode: state.mode, heroes: state.heroes.slice(), rounds: state.rounds, ended: state.ended }),
+                getState: () => ({ mode: state.mode, heroes: state.heroes.slice(), rounds: state.rounds, ended: state.ended, soul: cfg.soul }),
+                setSoul: (id) => setSoul(id),
                 start: () => {
                     cfg.auto = true;
                     cfg.autoStart = true;
@@ -6929,7 +7172,9 @@ if (__S777.enabled('janken')) {
                 tick, tryAutoClick, tryAutoStart, findVisibleNamed, clickNode,
                 findStartButton, heroListVisible, autoMode,
                 isMoraVisible, moraInputEnabled, chooseHand,
+                SOULS, soulById, setSoul,
                 shouldSpeedUpMoraReturn, fastForwardClip, clipScriptFrames, skipMoraClips,
+                tavernAnimWindow, skipTavernClips, updateTavernWindows, isSkippableAnimName,
                 CipherSession, splitPackets, readU32BE,
                 setRenderer: (r) => { state.renderer = r || null; state.canvas = (r && r.canvas) || null; state.idx = null; state.idxStage = null; },
             };
