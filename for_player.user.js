@@ -6092,7 +6092,7 @@ if (__S777.enabled('janken')) {
     // Руки и служебные клипы не трогаем: их кадр важен для клика/статистики.
     // Остальные клипы берём только «тавернские» по имени — так поиск не
     // задевает анимации лобби и других экранов.
-    const INSTANT_SKIP_DENY = [/^mc_mora_[0-2]$/, /^mc_handDown$/, /^mc_dialogue$/];
+    const INSTANT_SKIP_DENY = [/^mc_mora_[0-2]$/, /^mc_hand/, /^mc_dialogue$/];
     const TAVERN_ANIM_RE = /(?:mora|morn|tavern|soul|janken|match|search|find|opponent|rival|enemy|shuffle|slot|reel|spinner|random|card)/i;
 
     function isSkipDeniedName(name) {
