@@ -21,8 +21,6 @@
 // @grant        GM_unregisterMenuCommand
 // @grant        GM_addValueChangeListener
 // @grant        GM_addElement
-// @downloadURL  https://raw.githubusercontent.com/ernestostayle3-lab/777ninja-player/main/for_player.user.js
-// @updateURL    https://raw.githubusercontent.com/ernestostayle3-lab/777ninja-player/main/for_player.user.js
 // ==/UserScript==
 
 const __S777 = (() => {
@@ -7660,7 +7658,7 @@ if (__S777.enabled('autoQuest')) {
 
     const LOG_PREFIX = '[auto-quest]';
     const CFG_KEY = 'aq_cfg_v1';
-    const MODULE_VERSION = '1.10.17';
+    const MODULE_VERSION = '1.10.18';
     // Уровни журнала: в панели каждая строка окрашена, в консоли — префикс.
     const LOG_LEVELS = { info: '·', action: '▶', ok: '✓', warn: '!', err: '✕' };
     const LOG_LIMIT = 200;       // сколько строк хранить
@@ -7744,6 +7742,7 @@ if (__S777.enabled('autoQuest')) {
             'status.paused': 'Paused',
             'status.running': 'Running',
             'status.spending': 'Spending Vitality',
+            'status.spendPre': 'Quests first',
             'reason.autoOff': 'automation off',
             'reason.defeat': 'battle lost',
             'reason.badGroups': 'Monsters Left {groups}, expected 3 — automation off',
@@ -7755,13 +7754,14 @@ if (__S777.enabled('autoQuest')) {
             'reason.fightOff': 'battle off: {quest}{progress}',
             'reason.returning': 'returning to town',
             'reason.spend': '{stage} · {done}/{total}',
+            'reason.spendPre': '{available} available · {current} current · then Vitality',
             'stamina.label': 'Vitality: {value}',
             'stamina.unknown': '?',
             'stamina.value': '{total}/{max}{buff}',
             'stamina.buff': ' (reserve {buff})',
             'stamina.low': ' · not enough, waiting for recovery (1 per 30 min)',
-            'spend.label': 'Amount (1 per clear)',
-            'spend.hint': 'Go: clear the latest available stage N times (1 Vitality per clear). Entry must show Monsters Left: 3.',
+            'spend.hint': 'Go: first complete the quests your level allows, then clear the latest available stage N times (1 Vitality per clear). Entry must show Monsters Left: 3.',
+            'spend.preHint': 'Quests first: {available} available · {current} current — then Vitality',
             'spend.progress': 'Spending: {done}/{total} · {stage}',
             'spend.done': 'Done: {done}/{total} stages cleared',
             'spend.stopped': 'Stopped: {done}/{total}',
@@ -7856,6 +7856,7 @@ if (__S777.enabled('autoQuest')) {
             'status.paused': 'пауза',
             'status.running': 'работает',
             'status.spending': 'трата стамины',
+            'status.spendPre': 'сначала квесты',
             'reason.autoOff': 'авто выключено',
             'reason.defeat': 'бой проигран',
             'reason.badGroups': 'Monsters Left {groups}, а нужно 3 — автоматика выключена',
@@ -7867,13 +7868,14 @@ if (__S777.enabled('autoQuest')) {
             'reason.fightOff': 'бой выключен: {quest}{progress}',
             'reason.returning': 'возврат в город',
             'reason.spend': '{stage} · {done}/{total}',
+            'reason.spendPre': '{available} доступно · {current} текущих · затем стамина',
             'stamina.label': 'Выносливость: {value}',
             'stamina.unknown': '?',
             'stamina.value': '{total}/{max}{buff}',
             'stamina.buff': ' (запас {buff})',
             'stamina.low': ' · не хватает, жду восстановления (1 за 30 мин)',
-            'spend.label': 'Количество (1 за проход)',
-            'spend.hint': 'Go: пройти последнюю доступную стадию N раз (1 выносливость за проход). На входе должно быть Monsters Left: 3.',
+            'spend.hint': 'Go: сначала выполнить доступные по уровню задания, затем пройти последнюю доступную стадию N раз (1 выносливость за проход). На входе должно быть Monsters Left: 3.',
+            'spend.preHint': 'Сначала задания: {available} доступно · {current} текущих — затем стамина',
             'spend.progress': 'Трата: {done}/{total} · {stage}',
             'spend.done': 'Готово: пройдено {done}/{total} стадий',
             'spend.stopped': 'Остановлено: {done}/{total}',
@@ -7974,6 +7976,301 @@ if (__S777.enabled('autoQuest')) {
                 out = out.split('{' + name + '}').join(String(vars[name] == null ? '' : vars[name]));
             }
         }
+        return out;
+    }
+
+    // ------------------------------------------------------- журнал: перевод
+    // Строки в state.log остаются русскими: это исходная диагностика, по ней
+    // работает дедупликация и консоль. В панель, буфер обмена и экспорт
+    // попадает перевод, соответствующий выбранному языку. Поэтому строки
+    // шаблонов ниже повторяют тексты addLog/detail, а не переписывают сотни
+    // мест вызова.
+    const LOG_I18N = [
+        [/^журнал очищен$/, 'Journal cleared'],
+        [/^автоматика (ВКЛ|ВЫКЛ)( \(.+\))?$/, 'Automation $1$2'],
+        [/^задержка «(.+)»: (.+) → (.+)$/, 'Delay "$1": $2 → $3'],
+        [/^трекер заданий найден$/, 'Quest tracker found'],
+        [/^\[energy\] выносливость (.+) → (.+) \(−(.+)\), макс (.+)$/, '[energy] Vitality $1 → $2 (−$3), max $4'],
+        [/^SC_StarInfo с ошибкой: код (\d+)( «.+»)? — стадия не засчитана$/, 'SC_StarInfo error: code $1$2 — stage not counted'],
+        [/^SC_StarInfo: миссия (\d+)( \(входили в \d+\))? засчитана(, слой\/звезда \d+)?$/, 'SC_StarInfo: mission $1$2 counted$3'],
+        [/^повторный Stage cleared \(миссия (\d+)\): выхожу в город$/, 'repeated Stage cleared (mission $1): returning to town'],
+        [/^бой не начался: сервер ответил кодом 86 «(.+)» — не хватает выносливости \((.+)\)\. Она восстанавливается 1 за 30 минут: стадию не трогаю, чтобы не крутить вход\/выход\.$/, 'Battle did not start: server replied code 86 "$1" — not enough Vitality ($2). It recovers 1 per 30 minutes: not touching the stage to avoid enter/exit loops.'],
+        [/^сервер не начал бой \((.+)\): код (\d+)( «.+»)?, выносливость (.+)$/, 'server did not start the battle ($1): code $2$3, Vitality $4'],
+        [/^\[battle\] бой подтверждён сервером \((.+)\): выносливость (.+)(, код неизвестен)?$/, '[battle] battle confirmed by server ($1): Vitality $2$3'],
+        [/^\[battle\] поражение: авто-квесты остановлены$/, '[battle] defeat: auto quests stopped'],
+        [/^бой завершён: окно подтверждено автоматически, дальше — следующая волна\/выход$/, 'Battle finished: result window confirmed automatically, next wave/exit'],
+        [/^\[reward\] карточка (\d+) из 3: (.+)$/, '[reward] card $1 of 3: $2'],
+        [/^\[reward\] карточки: (.+)$/, '[reward] cards: $1'],
+        [/^\[reward\] карточки раскрыты сервером$/, '[reward] cards revealed by server'],
+        [/^\[reward\] просмотр карточек не ответил(.+)?$/, '[reward] card preview did not respond$1'],
+        [/^\[reward\] просмотр карточек: бесплатно \(VIP\)$/, '[reward] card preview: free (VIP)'],
+        [/^следующий слой не открылся \((.+)\): код (\d+)( «.+»)?$/, 'next layer did not open ($1): code $2$3'],
+        [/^\[spend\] сервер не открывает следующий слой: стадия окончена, выхожу в город$/, '[spend] server does not open the next layer: stage over, exiting to town'],
+        [/^пакет боя (\d+) \((.+)\)$/, 'battle packet $1 ($2)'],
+        [/^стадия недоступна \((.+)\): код (\d+)( «.+»)?, пауза$/, 'stage unavailable ($1): code $2$3, paused'],
+        [/^сервер: #(\d+) сдано$/, 'server: #$1 turned in'],
+        [/^сервер: #(\d+) принято$/, 'server: #$1 accepted'],
+        [/^сервер отказал: #(\d+) \(код (\d+)\)$/, 'server refused: #$1 (code $2)'],
+        [/^стадия пройдена( \(.+\))?( \(всего \d+\))?$/, 'stage cleared$1$2'],
+        [/^авто-скип боя включён$/, 'battle auto-skip enabled'],
+        [/^патчи клиента наложены$/, 'client patches applied'],
+        [/^выход в город \((.+)\)$/, 'exit to town ($1)'],
+        [/^в городе$/, 'in town'],
+        [/^город: флаги стадии сброшены \(cleared\/return\/escape\)$/, 'town: stage flags reset (cleared/return/escape)'],
+        [/^возврат в город: жду смены сцены, повтор через (\d+) с$/, 'returning to town: waiting for the scene, retry in $1 s'],
+        [/^возврат в город: сначала карточка награды$/, 'returning to town: reward card first'],
+        [/^в город \(пакет\)$/, 'to town (packet)'],
+        [/^шаг боя (.+?): сцена (.+), CurMissionID (\d+)$/, 'battle step $1: scene $2, CurMissionID $3'],
+        [/^выносливость (.+): бой не начать \(сервер ответит кодом 86 «Not enough Orders»\)\. Она восстанавливается 1 за 30 минут — стадию не открываю, жду\.$/, 'Vitality $1: cannot start battle (server will reply code 86 "Not enough Orders"). It recovers 1 per 30 minutes — not opening the stage, waiting.'],
+        [/^выносливость снова есть: (.+)$/, 'Vitality is back: $1'],
+        [/^протухший FIsPass сброшен: в слое (\d+) групп монстров, стадия ещё не пройдена$/, 'stale FIsPass reset: $1 monster groups in the layer, stage not cleared yet'],
+        [/^боевая сцена (.+?): групп (-?\d+), FIsPass (да|нет)( \(окно наград\))?, дверь (открыта|закрыта)(, экземпляр не пойман)?(.*)$/, 'battle scene $1: groups $2, FIsPass $3$4, door $5$6$7'],
+        [/^стадия не та: (.+) — выхожу в город и перецеливаюсь на текущее задание$/, 'wrong stage: $1 — exiting to town and retargeting to the current quest'],
+        [/^волна зачищена: осталось групп (\d+) · (.+)$/, 'wave cleared: groups left $1 · $2'],
+        [/^\[battle\] BattleStart уже отправлен при входе \(миссия (\d+)\): жду бой без дубля, групп (\d+)$/, '[battle] BattleStart already sent on entry (mission $1): waiting for the battle without a duplicate, groups $2'],
+        [/^\[battle\] бой идёт \(SC_FightOk (\d+) с назад, групп (\d+)\): без повторного BattleStart$/, '[battle] battle in progress (SC_FightOk $1 s ago, groups $2): no repeated BattleStart'],
+        [/^\[battle\] старт боя: (.+?) · групп в слое (\d+) · выносливость (.+)$/, '[battle] battle start: $1 · groups in layer $2 · Vitality $3'],
+        [/^\[battle\] повтор BattleStart \(бой не подтверждён\): групп (\d+), выносливость (.+)$/, '[battle] BattleStart retry (battle not confirmed): groups $1, Vitality $2'],
+        [/^\[battle\] жду повтор BattleStart: ещё (\d+) с$/, '[battle] waiting for BattleStart retry: $1 s left'],
+        [/^слой без монстров, дверь ещё закрыта: жду (\d+) с$/, 'layer without monsters, door still closed: waiting $1 s'],
+        [/^сцена не поймана, но прогресс задания растёт \((.+)\): бой идёт, жду$/, 'scene not captured, but quest progress is growing ($1): battle in progress, waiting'],
+        [/^сцена боя не поймана: (BattleStart отправлен, жду экземпляр |вслепую не воюю, жду экземпляр )(\d+) с, затем выход в город$/, 'battle scene not captured: $1$2 s, then exit to town'],
+        [/^сцена не поймана после BattleStart: выход в город без повторов$/, 'scene not captured after BattleStart: exit to town without retries'],
+        [/^сцена боя не поймана: выход в город без боя \(вслепую не воюю\)$/, 'battle scene not captured: exit to town without battle (no blind fighting)'],
+        [/^следующий слой \(пакет\): (.+)$/, 'next layer (packet): $1'],
+        [/^вход в стадию (.+?): город (\d+), миссия (\d+)( \(подрезана с \d+ до CurMissionID \d+\))?$/, 'entering stage $1: city $2, mission $3$4'],
+        [/^вход в миссию (\d+) на паузе после кода (\d+): ещё (\d+) с$/, 'entering mission $1 paused after code $2: $3 s left'],
+        [/^миссия (\d+) на паузе: боевая сцена не поймана, повтор через (\d+) с$/, 'mission $1 paused: battle scene not captured, retry in $2 s'],
+        [/^\[stage\] вход уже отправлен (\d+) с назад \(миссия (\d+)\): жду смену сцены без повторов$/, '[stage] entry already sent $1 s ago (mission $2): waiting for the scene without retries'],
+        [/^\[battle\] вход в бой \(пакет\): (предстадия (\d+) → )?(.+?) · город (\d+), миссия (\d+) · выносливость (.+)$/, '[battle] entering battle (packet): $1$3 · city $4, mission $5 · Vitality $6'],
+        [/^\[stage\] вход в стадию \(пакет\): (предстадия (\d+) → )?(.+?) · город (\d+), миссия (\d+) · выносливость (.+)$/, '[stage] entering stage (packet): $1$3 · city $4, mission $5 · Vitality $6'],
+        [/^\[stage\] нужен бой \(не удалось отправить Enter_Hurdle\): (.+)$/, '[stage] battle needed (failed to send Enter_Hurdle): $1'],
+        [/^на карту мира \(пакет\): (.+?) · сцена (.+)$/, 'to the world map (packet): $1 · scene $2'],
+        [/^нужен бой \(не удалось отправить Enter_WorldMap\): (.+)$/, 'battle needed (failed to send Enter_WorldMap): $1'],
+        [/^\[spend\] запрошено (\d+), есть (\d+): уменьшаю до \d+$/, '[spend] requested $1, available $2: reducing to $2'],
+        [/^\[spend\] выносливость 0 — тратить нечего$/, '[spend] Vitality 0 — nothing to spend'],
+        [/^\[spend\] нет доступной стадии: CurMissionID=(\d+) · уровень=(\d+) · заданий (\d+) \(в работе (\d+), доступно (\d+)\)$/, '[spend] no available stage: CurMissionID=$1 · level=$2 · quests $3 (in progress $4, available $5)'],
+        [/^\[spend\]   цель: (.+)$/, '[spend]   target: $1'],
+        [/^\[spend\]   (.+)$/, '[spend]   $1'],
+        [/^\[spend\] старт: (.+?) · город (\d+) · (.+) × (\d+) · выносливость (.+)$/, '[spend] start: $1 · city $2 · $3 × $4 · Vitality $5'],
+        [/^\[spend\] остановлено вручную: (\d+)\/(\d+)$/, '[spend] stopped manually: $1/$2'],
+        [/^\[spend\] сначала задания \((\d+)\) — затем трата выносливости$/, '[spend] quests first ($1) — then spending Vitality'],
+        [/^\[spend\] задания выполнены — запускаю трату выносливости$/, '[spend] quests done — starting to spend Vitality'],
+        [/^\[spend\] задания не продвигаются — перехожу к трате выносливости$/, '[spend] quests are not progressing — moving on to spend Vitality'],
+        [/^\[spend\] предварительные задания отменены( \((.+)\))?$/, '[spend] pre-quests cancelled$1'],
+        [/^\[spend\] стадия (.+?) пройдена: (\d+)\/(\d+)( · осталось \d+)? · выносливость (.+)$/, '[spend] stage $1 cleared: $2/$3$4 · Vitality $5'],
+        [/^\[spend\] в город$/, '[spend] to town'],
+        [/^\[spend\] автоматический выход в город не удался$/, '[spend] automatic exit to town failed'],
+        [/^\[spend\] выход в город после проверки Monsters Left$/, '[spend] exiting to town after the Monsters Left check'],
+        [/^\[spend\] (.+): боя не было — серия завершена$/, '[spend] $1: no battle — run finished'],
+        [/^\[spend\] (.+): засчитываю проход и выхожу в город$/, '[spend] $1: counting the clear and exiting to town'],
+        [/^\[spend\] некуда перецеливаться: (.+)$/, '[spend] nowhere to retarget: $1'],
+        [/^\[spend\] перецеливание: та же стадия (.+?) — других доступных нет$/, '[spend] retarget: same stage $1 — no other available'],
+        [/^\[spend\] стадия (.+?) не пускает: перецеливаюсь на (.+?) · город (\d+) · (.+)$/, '[spend] stage $1 will not let in: retargeting to $2 · city $3 · $4'],
+        [/^\[spend\] не удалось отправить Enter_WorldMap$/, '[spend] failed to send Enter_WorldMap'],
+        [/^\[spend\] вход в стадию (.+?) на паузе после кода (\d+): ещё (\d+) с$/, '[spend] entering stage $1 paused after code $2: $3 s left'],
+        [/^\[spend\] вход в стадию (.+?) · город (\d+) · проход (\d+)\/(\d+) · выносливость (.+)$/, '[spend] entering stage $1 · city $2 · pass $3/$4 · Vitality $5'],
+        [/^\[spend\] не удалось отправить Enter_Hurdle$/, '[spend] failed to send Enter_Hurdle'],
+        [/^\[spend\] открыта миссия (.+?), нужна (.+?): перецеливаюсь на открытую (.+?) · город (\d+)$/, '[spend] opened mission $1, need $2: retargeting to opened $3 · city $4'],
+        [/^\[spend\] вход подтверждён: Monsters Left (\d+) — условие выполнено$/, '[spend] entry confirmed: Monsters Left $1 — condition met'],
+        [/^\[spend\] жду Monsters Left для проверки входа: (.+)$/, '[spend] waiting for Monsters Left to verify entry: $1'],
+        [/^\[spend\] боевая сцена не поймана: выход в город без боя$/, '[spend] battle scene not captured: exit to town without battle'],
+        [/^\[spend\] волна зачищена: осталось групп (\d+) · стадия (.+)$/, '[spend] wave cleared: groups left $1 · stage $2'],
+        [/^\[spend\] бой: стадия (.+?), групп (\d+) · выносливость (.+)$/, '[spend] battle: stage $1, groups $2 · Vitality $3'],
+        [/^\[spend\] следующий слой: стадия (.+)$/, '[spend] next layer: stage $1'],
+        [/^\[spend\] (.+) · выносливость (.+)$/, '[spend] $1 · Vitality $2'],
+        [/^\[gate\] (.+?) не принято: нужен уровень (\d+), персонаж (\d+)$/, '[gate] $1 not accepted: level $2 required, character $3'],
+        [/^(мгновенно )?(принять|сдать): (.+)$/, '$1$2: $3'],
+        [/^повтор (принять|сдать) \(мгновенно\): (.+)$/, 'retry $1 (instant): $2'],
+        [/^(принять|сдать) → к NPC: (.+)$/, '$1 → to NPC: $2'],
+        [/^к NPC \(повтор\): (.+)$/, 'to NPC (retry): $1'],
+        [/^у NPC, (принять|сдать): (.+)$/, 'at NPC, $1: $2'],
+        [/^\[scene\] сцена=(.+?) pos=(-?\d+) mission=(\d+) autoSearch=(\d) level=(.+?) выносливость=(.+)$/, '[scene] scene=$1 pos=$2 mission=$3 autoSearch=$4 level=$5 Vitality=$6'],
+        [/^текущие \((\d+)\): (.+)$/, 'current ($1): $2'],
+        [/^доступные \((\d+)\): (.+)$/, 'available ($1): $2'],
+        [/^последний отказ входа: миссия (\d+), код (\d+), (\d+) с назад$/, 'last entry refusal: mission $1, code $2, $3 s ago'],
+        [/^ручная команда: (.+)$/, 'manual command: $1'],
+        [/^\[quest\] (.+?): state=(\d+) \(к сдаче\) → complete$/, '[quest] $1: state=$2 (ready) → complete'],
+        [/^\[quest\] (.+?): state=(\d+) event=(\d+) kill=(.+?) lvl=(\d+) → fight; stage city=(\d+) mission=(\d+)( \(clamped \d+→\d+\))?; energy_need=(.+?) \(1 бой = 1 выносливость\)$/, '[quest] $1: state=$2 event=$3 kill=$4 lvl=$5 → fight; stage city=$6 mission=$7$8; energy_need=$9 (1 battle = 1 Vitality)'],
+        [/^\[quest\] (.+?): state=(\d+) event=(\d+) lvl=(\d+) → (.+)$/, '[quest] $1: state=$2 event=$3 lvl=$4 → $5'],
+        [/^\[quest\] пропуск сдачи (.+?): сцена=(.+) town=(\d) returning=(\d) complete=(\d) mode=(.+)$/, '[quest] skipping turn-in $1: scene=$2 town=$3 returning=$4 complete=$5 mode=$6'],
+        [/^\[queue\] kill-заданий=(\d+), веду=(.+?); ждут: (.+)$/, '[queue] kill quests=$1, leading=$2; waiting: $3'],
+        [/^вести: (.+)$/, 'leading: $1'],
+        [/^нет игры$/, 'no game'],
+        [/^модуль (.+?) запущен, автоматика (ВКЛ|ВЫКЛ)$/, 'module $1 started, automation $2'],
+    ];
+
+    // Частые фрагменты внутри строк: значения why/source/verb, подписи
+    // выносливости и стадий. Порядок — от длинных фраз к отдельным словам.
+    const LOG_FRAGMENTS = [
+        [/ \(запас (\d+)\)/g, ' (reserve $1)'],
+        [/ · не хватает, жду восстановления \(1 за 30 мин\)/g, ' · not enough, waiting for recovery (1 per 30 min)'],
+        [/Готово: пройдено /g, 'Done: cleared '],
+        [/ стадий(?![А-Яа-яЁё])/g, ' stages'],
+        [/Остановлено: бой проигран/g, 'Stopped: battle lost'],
+        [/Остановлено:/g, 'Stopped:'],
+        [/Выносливость 0/g, 'Vitality 0'],
+        [/Сервер отказал \(код (\d+)\)/g, 'Server refused (code $1)'],
+        [/Открыта чужая миссия/g, 'Wrong mission opened'],
+        [/Не пускает:/g, 'Cannot enter:'],
+        [/Нет доступной стадии — подробности в журнале/g, 'No available stage — see the journal'],
+        [/На входе Monsters Left (.+?), а должно быть (\d+)/g, 'At entry Monsters Left $1, but expected $2'],
+        [/ — остановлено, выхожу в город/g, ' — stopped, exiting to town'],
+        [/по подсказке прошлого прохода/g, 'by the previous run hint'],
+        [/лучшая из известных наград/g, 'best of known rewards'],
+        [/сервер не раскрыл карточки/g, 'server did not reveal the cards'],
+        [/награды неизвестны/g, 'rewards unknown'],
+        [/слой без монстров и без двери/g, 'layer without monsters and without a door'],
+        [/следующего слоя нет/g, 'no next layer'],
+        [/слой не открылся/g, 'layer did not open'],
+        [/нет активного боя/g, 'no active battle'],
+        [/нет выносливости/g, 'no Vitality'],
+        [/сцена не поймана после BattleStart/g, 'scene not captured after BattleStart'],
+        [/боевая сцена не поймана/g, 'battle scene not captured'],
+        [/дверь слоя не открылась/g, 'layer door did not open'],
+        [/трата стамины: чужая миссия/g, 'Vitality run: wrong mission'],
+        [/трата стамины: сцена не поймана/g, 'Vitality run: scene not captured'],
+        [/трата стамины завершена/g, 'Vitality run finished'],
+        [/трата стамины/g, 'Vitality run'],
+        [/стадия пройдена/g, 'stage cleared'],
+        [/сцена пройдена/g, 'scene cleared'],
+        [/чужая миссия/g, 'wrong mission'],
+        [/повторный Stage cleared/g, 'repeated Stage cleared'],
+        [/автоматика выключена/g, 'automation off'],
+        [/сначала задания/g, 'quests first'],
+        [/по звёздам/g, 'by stars'],
+        [/по заданию/g, 'by quest'],
+        [/по прошлому проходу/g, 'by previous clear'],
+        [/по уровню героя/g, 'by hero level'],
+        [/заданий нет — примите задание или откройте карту мира/g, 'no quests — accept a quest or open the world map'],
+        [/ → нет campId/g, ' → no campId'],
+        [/записи BlockPoint нет/g, 'no BlockPoint record'],
+        [/нет записи BlockPoint/g, 'no BlockPoint record'],
+        [/нет данных/g, 'no data'],
+        [/, код неизвестен/g, ', code unknown'],
+        [/не раскрыты/g, 'not revealed'],
+        [/предыдущей доступной стадии нет/g, 'no previous available stage'],
+        [/предыдущей стадии нет/g, 'no previous stage'],
+        [/\(ур\. (\d+)\)/g, '(lvl $1)'],
+        [/выше уровня /g, 'above level '],
+        [/звезда #/g, 'star #'],
+        [/открыта миссия /g, 'opened mission '],
+        [/входили в /g, 'entered '],
+        [/задание требует /g, 'quest requires '],
+        [/сцена ещё не отдала число/g, 'scene has not returned a number'],
+        [/текущее /g, 'current '],
+        [/подрезана с (\d+) до CurMissionID (\d+)/g, 'clamped $1→CurMissionID $2'],
+        [/предстадия /g, 'pre-stage '],
+        [/без имени/g, 'unnamed'],
+        [/окно наград/g, 'reward window'],
+        [/экземпляр не пойман/g, 'instance not captured'],
+        [/жду экземпляр/g, 'waiting for instance'],
+        [/карточка награды/g, 'reward card'],
+        [/карточки/g, 'cards'],
+        [/карточку/g, 'card'],
+        [/сдачи/g, 'turn-in'],
+        [/сдачу/g, 'turn-in'],
+        [/сдать/g, 'turn in'],
+        [/принять/g, 'accept'],
+        [/мгновенно/g, 'instant'],
+        [/меню Tampermonkey/g, 'Tampermonkey menu'],
+        [/диспетчер/g, 'dispatcher'],
+        [/экземпляр/g, 'instance'],
+        [/прототип/g, 'prototype'],
+        [/поражение/g, 'defeat'],
+        [/панель/g, 'panel'],
+        [/кнопка/g, 'button'],
+        [/в работе/g, 'in progress'],
+        [/к сдаче/g, 'ready'],
+        [/доступно/g, 'available'],
+        [/завершено/g, 'done'],
+        [/период цикла/g, 'cycle period'],
+        [/повтор приёма\/сдачи/g, 'accept/turn-in retry'],
+        [/повтор «Go!»/g, 'Go! retry'],
+        [/мгновенный повтор/g, 'instant retry'],
+        [/пауза после отказа/g, 'pause after refusal'],
+        [/пакеты боя/g, 'battle packets'],
+        [/повтор BattleStart/g, 'BattleStart retry'],
+        [/следующий слой/g, 'next layer'],
+        [/ожидание сцены/g, 'scene settle'],
+        [/пауза входа/g, 'entry pause'],
+        [/слепое восстановление/g, 'blind recovery'],
+        [/выход из тупика/g, 'stall escape'],
+        [/возврат в город/g, 'returning to town'],
+        [/в город/g, 'to town'],
+        [/в бою/g, 'in battle'],
+        [/на карте мира/g, 'on the world map'],
+        [/неизвестна/g, 'unknown'],
+        [/ВЫКЛ/g, 'OFF'],
+        [/ВКЛ/g, 'ON'],
+        [/(?<![А-Яа-яЁё])да(?![А-Яа-яЁё])/g, 'yes'],
+        [/(?<![А-Яа-яЁё])нет(?![А-Яа-яЁё])/g, 'no'],
+        [/вместо/g, 'instead of'],
+        [/\(всего (\d+)\)/g, '(total $1)'],
+        [/ · осталось (\d+)/g, ' · $1 left'],
+        [/\(лучшей была (\d+)\)/g, '(best was $1)'],
+        [/\(взята лучшая\)/g, '(best taken)'],
+        [/\(входили в (\d+)\)/g, '(entered $1)'],
+        [/слой\/звезда/g, 'layer/star'],
+        [/SC_StarInfo, миссия/g, 'SC_StarInfo, mission'],
+        [/выносливость=/g, 'Vitality='],
+        [/выносливость/gi, 'Vitality'],
+        [/1 бой = 1/g, '1 battle = 1'],
+        [/(\d+(?:[.,]\d+)?) с назад/g, '$1 s ago'],
+        [/(\d+(?:[.,]\d+)?) с(?![А-Яа-яЁё])/g, '$1 s'],
+        [/1 за 30 минут/g, '1 per 30 minutes'],
+        [/больше не запрашиваю/g, 'not requesting again'],
+        [/жду смены сцены/g, 'waiting for the scene change'],
+        [/повтор через/g, 'retry in'],
+        [/ещё не пройдена/g, 'not cleared yet'],
+        [/ещё /g, 'still '],
+        [/бой идёт/g, 'battle in progress'],
+        [/без повторного BattleStart/g, 'without a repeated BattleStart'],
+        [/BattleStart отправлен/g, 'BattleStart sent'],
+        [/жду повтор/g, 'waiting for retry'],
+        [/вслепую не воюю/g, 'not fighting blind'],
+        [/, затем выход в город/g, ', then exit to town'],
+        [/вход в стадию/g, 'entering stage'],
+        [/вход в миссию/g, 'entering mission'],
+        [/на паузе после кода/g, 'paused after code'],
+        [/на паузе/g, 'paused'],
+        [/после кода/g, 'after code'],
+        [/дверь закрыта/g, 'door closed'],
+        [/дверь открыта/g, 'door open'],
+        [/открыта(?![А-Яа-яЁё])/g, 'open'],
+        [/закрыта(?![А-Яа-яЁё])/g, 'closed'],
+        [/боевая сцена /g, 'battle scene '],
+        [/мобов в модели /g, 'mobs in model '],
+        [/миссия /g, 'mission '],
+        [/город /g, 'city '],
+        [/групп /g, 'groups '],
+        [/(?<![А-Яа-яЁё])жду /g, 'waiting for '],
+        [/модуль /g, 'module '],
+    ];
+
+    const logTrCache = new Map();
+
+    function logFragment(text) {
+        let out = String(text == null ? '' : text);
+        for (const rule of LOG_FRAGMENTS) out = out.replace(rule[0], rule[1]);
+        return out;
+    }
+
+    function translateLog(text, lang) {
+        const src = String(text == null ? '' : text);
+        if (normUiLang(lang || currentUiLang()) === 'ru') return src;
+        const hit = logTrCache.get(src);
+        if (hit != null) return hit;
+        let out = '';
+        for (const rule of LOG_I18N) {
+            const m = rule[0].exec(src);
+            if (!m) continue;
+            out = rule[1].replace(/\$(\d+)/g, (all, n) => logFragment(m[Number(n)] == null ? '' : m[Number(n)]));
+            break;
+        }
+        if (!out) out = logFragment(src);
+        if (logTrCache.size > 800) logTrCache.clear();
+        logTrCache.set(src, out);
         return out;
     }
 
@@ -8123,6 +8420,11 @@ if (__S777.enabled('autoQuest')) {
     const NO_SCENE_BACKOFF_MS = 60000; // не входим в ту же стадию без живой сцены минуту
     const SPEND_TICK_MS = 300;       // ускоренный цикл на время серии «Потратить стамину»
     const SPEND_COMBAT_MS = 400;     // ускоренный шаг цепочки город → карта → вход в серии
+    // Сколько ждать прогресса заданий перед тем, как перейти к трате
+    // выносливости: задание могло застрять на навигации или на экране боя.
+    // Подпись учитывает сцену и позицию, поэтому ходьба таймер сбрасывает,
+    // а 5 минут покрывают самый долгий бой с волнами.
+    const PRE_QUEST_STALL_MS = 300000;
     const FAST_TICK_DELAY_MS = 0;    // событийный добег: тик сразу после пакета боя
     const LOOP_SLICE_MS = 150;       // период таймера цикла (защита от «двойного тика»)
 
@@ -8152,10 +8454,10 @@ if (__S777.enabled('autoQuest')) {
     // Ускорение только на время ручной серии: обычный режим остаётся с
     // задержками из панели, а серия идёт быстрее без изменения настроек.
     function tickPeriodMs() {
-        return state.spend.active ? Math.min(TICK_MS, SPEND_TICK_MS) : TICK_MS;
+        return (state.spend.active || state.spendPre.active) ? Math.min(TICK_MS, SPEND_TICK_MS) : TICK_MS;
     }
     function combatPeriodMs() {
-        return state.spend.active ? Math.min(COMBAT_RETRY_MS, SPEND_COMBAT_MS) : COMBAT_RETRY_MS;
+        return (state.spend.active || state.spendPre.active) ? Math.min(COMBAT_RETRY_MS, SPEND_COMBAT_MS) : COMBAT_RETRY_MS;
     }
 
     const state = {
@@ -8179,7 +8481,8 @@ if (__S777.enabled('autoQuest')) {
         status: 'ожидание',
         reason: '',
         // Ключи для перевода на экране: state.status/reason остаются русскими
-        // для журнала и тестов, а панель берёт statusKey/reasonKey.
+        // для журнала и тестов, а панель берёт statusKey/reasonKey. Сам журнал
+        // переводится при отрисовке (translateLog), поэтому хранит русский текст.
         statusKey: 'status.idle',
         statusVars: null,
         reasonKey: '',
@@ -8249,6 +8552,15 @@ if (__S777.enabled('autoQuest')) {
             resultKey: '',     // i18n-ключ итога для панели
             resultVars: null,
         },
+        // Кнопка «Go!» в «Потратить стамину»: сначала выполняем задания,
+        // доступные текущему уровню, и только потом запускаем серию.
+        spendPre: {
+            active: false,
+            amount: 0,         // сколько проходов запустить после заданий
+            startedAt: 0,
+            sig: '',           // подпись состава/прогресса заданий
+            sigAt: 0,          // когда подпись менялась в последний раз
+        },
         log: [],                   // [{ at, time, text, level, count }] — журнал панели
         logIndex: new Map(),       // ключ "level|text" -> запись (дедупликация)
         stats: {                   // счётчики для панели и диагностики
@@ -8302,9 +8614,11 @@ if (__S777.enabled('autoQuest')) {
         return true;
     }
 
-    // Текст журнала для копирования/экспорта (без HTML).
+    // Текст журнала для копирования/экспорта (без HTML) — на выбранном языке.
     function logText() {
-        return state.log.map((e) => e.time + ' ' + e.text + (e.count > 1 ? ' ×' + e.count : '')).join('\n');
+        const lang = currentUiLang();
+        return state.log.map((e) => e.time + ' ' + translateLog(e.text, lang) +
+            (e.count > 1 ? ' ×' + e.count : '')).join('\n');
     }
 
     // Сброс журнала: счётчики, дедупликация и сами строки.
@@ -8362,6 +8676,7 @@ if (__S777.enabled('autoQuest')) {
         // Выключение автоматики останавливает и ручную серию «Потратить
         // стамину»: иначе мастер выглядел бы выключенным, а бои шли бы дальше.
         if (!next && state.spend.active) stopSpend();
+        if (!next && state.spendPre.active) stopSpendPre(source || 'автоматика выключена');
         cfg.master = next;
         saveJSON(CFG_KEY, cfg);
         if (!next) {
@@ -8395,7 +8710,8 @@ if (__S777.enabled('autoQuest')) {
 
     // ---------------------------------------------------------------- задержки
     // Без lang — русский вариант: так fmtSeconds остаётся прежним для
-    // журналов и диагностики. Панель передаёт язык явно.
+    // внутренних расчётов; журнал переводится при отрисовке
+    // (translateLog), панель передаёт язык явно.
     function fmtSeconds(ms, lang) {
         const s = num(ms) / 1000;
         const digits = s >= 10 ? Math.round(s * 10) / 10 : Math.round(s * 100) / 100;
@@ -8842,7 +9158,7 @@ if (__S777.enabled('autoQuest')) {
         if (prev && prev.handle === handle && now - num(prev.at) < 5000) return false;
         state.defeat = { handle, at: now };
         if (state.battleResult) state.battleResult.confirmed = true;
-        const was = !!cfg.master || !!state.spend.active;
+        const was = !!cfg.master || !!state.spend.active || !!state.spendPre.active;
         if (!was) return false;
         addLog('[battle] поражение: авто-квесты остановлены', 'warn');
         if (state.spend.active) {
@@ -8880,7 +9196,7 @@ if (__S777.enabled('autoQuest')) {
         // Автоматика/серия стамины идёт — подтверждаем сами. Короткое окно
         // после завершения серии тоже закрываем: иначе окно последней волны
         // останется висеть при ручном Stop.
-        const auto = !!cfg.master || !!s.active ||
+        const auto = !!cfg.master || !!s.active || !!state.spendPre.active ||
             (num(s.endedAt) > 0 && now - num(s.endedAt) < 15000);
         if (!auto) { r.confirmed = true; return; }
         const h = state.battleHandle;
@@ -9110,7 +9426,7 @@ if (__S777.enabled('autoQuest')) {
         const now = Date.now();
         const s = state.spend;
         const r = state.reward;
-        const auto = !!cfg.master || !!s.active ||
+        const auto = !!cfg.master || !!s.active || !!state.spendPre.active ||
             (num(s.endedAt) > 0 && now - num(s.endedAt) < 15000);
         if (!auto) { r.win = null; r.status = -1; return false; }
         const w = rewardWindowOf();
@@ -9261,7 +9577,7 @@ if (__S777.enabled('autoQuest')) {
         } catch (err) { log('packet note', err); }
         detail('pkt:' + id, 'пакет боя ' + id + ' (' + packetLabel(g, id) + ')', 'info', 5000);
         // Новая волна/сцена меняется сразу после пакета — не ждём тик.
-        if (cfg.master || state.spend.active) requestFastTick();
+        if (cfg.master || state.spend.active || state.spendPre.active) requestFastTick();
     }
 
     // Общий вход диспетчера пакетов процессора. Патч ставится на
@@ -9316,7 +9632,7 @@ if (__S777.enabled('autoQuest')) {
             state.enterErr = null;
         }
         // Сцена после ответа на вход обычно появляется сразу — просим тик.
-        if (cfg.master || state.spend.active) requestFastTick();
+        if (cfg.master || state.spend.active || state.spendPre.active) requestFastTick();
     }
 
     function onBattleScene(proc) {
@@ -9478,9 +9794,10 @@ if (__S777.enabled('autoQuest')) {
     }
 
     function onStageCleared(proc, info) {
-        // Ручная «трата стамины» работает и при выключенной автоматике:
-        // ей тоже нужно отмечать зачистку, иначе серия не посчитает проход.
-        const spending = !!state.spend.active;
+        // Ручная «трата стамины» и фаза «сначала задания» работают и при
+        // выключенной автоматике: им тоже нужно отмечать зачистку, иначе
+        // серия/квест не посчитают проход.
+        const spending = !!state.spend.active || !!state.spendPre.active;
         if (!spending && (!cfg.master || !cfg.returnHome)) return;
         // SC_StarInfo — сам факт зачистки стадии, независимо от того, поймали
         // ли мы живой экземпляр сцены: раньше проверка `looksLikeBattleScene`
@@ -10058,7 +10375,10 @@ if (__S777.enabled('autoQuest')) {
             detail('home-town', 'город: флаги стадии сброшены (cleared/return/escape)');
             return false;
         }
-        if (!force && (!cfg.master || !cfg.returnHome)) return false;
+        // Фаза «сначала задания» возвращает в город даже при выключенном
+        // тумблере «в город»: без выхода kill-задание не сдать.
+        if (!force && (!(cfg.master || state.spendPre.active) ||
+            !(cfg.returnHome || state.spendPre.active))) return false;
         if (!state.clearedAt) {
             const doneInBattle = !!(quests && scene === 'battle' && quests.current.some((snap) =>
                 snap.eventType === QUEST_EVENT_KILL_MONSTER &&
@@ -10692,6 +11012,78 @@ if (__S777.enabled('autoQuest')) {
             source: spendSourceText(source),
             diag,
         };
+    }
+
+    // Свежий список заданий для кнопки Go!: панель может быть нажата между
+    // тиками, а при выключенной автоматике это единственный источник данных.
+    function refreshQuestLists(g) {
+        try {
+            const ch = characterOf(g);
+            if (!ch) return false;
+            const quests = collectQuests(ch);
+            state.available = quests.available;
+            state.current = quests.current;
+            state.availableCount = quests.available.length;
+            state.currentCount = quests.current.length;
+            state.hasData = state.availableCount + state.currentCount > 0;
+            return true;
+        } catch { return false; }
+    }
+
+    // Что из заданий реально можно выполнить на текущем уровне.
+    // current — уже принятые: сдача/бой/навигация без проверки уровня.
+    // available — только те, что не выше уровня героя.
+    // here — сцена и позиция персонажа: пока он идёт к цели, подпись меняется
+    // и таймер «задания не продвигаются» не срабатывает раньше времени.
+    function preQuestScan(level, here) {
+        let actionable = 0;
+        const parts = [];
+        for (const snap of state.current || []) {
+            if (snap.state === STATE_TASKBACK) actionable++;
+            else if (snap.state === STATE_TASKING && decideQuest(snap) !== 'skip') actionable++;
+            parts.push('c' + snap.id + ':' + snap.state + ':' + num(snap.killDone) + '/' + num(snap.killTime));
+        }
+        for (const snap of state.available || []) {
+            const blocked = levelBlocked(snap, level);
+            if (!blocked) actionable++;
+            parts.push('a' + snap.id + ':' + (blocked ? 'x' : snap.state));
+        }
+        if (here) parts.push('@' + here);
+        parts.sort();
+        return { actionable, sig: parts.join('|') };
+    }
+
+    function stopSpendPre(source) {
+        if (!state.spendPre.active) return false;
+        state.spendPre.active = false;
+        addLog('[spend] предварительные задания отменены' + (source ? ' (' + source + ')' : ''), 'warn');
+        notifyHub();
+        updatePanel();
+        return true;
+    }
+
+    // Кнопка Go!: если на текущем уровне есть выполнимые задания — сначала
+    // выполняем их все, и только потом запускаем серию траты выносливости.
+    // Возвращает 'pre' (фаза заданий) или 'spend' (серия сразу).
+    function startSpendWithQuests(g, amount) {
+        refreshQuestLists(g);
+        const level = charLevelOf(g, null) || state.charLevel;
+        const scan = preQuestScan(level);
+        if (scan.actionable > 0) {
+            const p = state.spendPre;
+            p.active = true;
+            p.amount = Math.max(1, Math.min(9999, Math.round(num(amount, 1))));
+            p.startedAt = Date.now();
+            p.sig = scan.sig;
+            p.sigAt = Date.now();
+            addLog('[spend] сначала задания (' + scan.actionable + ') — затем трата выносливости', 'action');
+            notifyHub();
+            updatePanel();
+            scheduleEvaluate();
+            return 'pre';
+        }
+        startSpend(g, amount);
+        return 'spend';
     }
 
     function startSpend(g, amount) {
@@ -11362,7 +11754,8 @@ if (__S777.enabled('autoQuest')) {
             }
         } catch { /* ignore */ }
 
-        const autoOn = !!cfg.master;
+        const prePhase = !!state.spendPre.active;
+        const autoOn = !!cfg.master || prePhase;
         const verbose = autoOn || !!manual;
         const charLevel = charLevelOf(g, ch);
         if (charLevel > 0) state.charLevel = charLevel;
@@ -11408,6 +11801,42 @@ if (__S777.enabled('autoQuest')) {
             if (manual) addLog('ручная команда: ' + manual, 'action');
             return;
         }
+        // Кнопка Go! сначала выполняет задания. Пока фаза активна, квестовый
+        // драйвер работает как при включённой автоматике; как только
+        // выполнимых заданий не осталось (или прогресс встал), запускаем
+        // обычную серию траты выносливости.
+        if (state.spendPre.active) {
+            const pre = state.spendPre;
+            const scan = preQuestScan(charLevel, scene + ':' + pos);
+            if (scan.sig !== pre.sig) {
+                pre.sig = scan.sig;
+                pre.sigAt = now;
+            }
+            if (!scan.actionable) {
+                pre.active = false;
+                addLog('[spend] задания выполнены — запускаю трату выносливости', 'action');
+                startSpend(g, pre.amount);
+                notifyHub();
+                updatePanel();
+                return;
+            }
+            if (pre.sigAt && now - pre.sigAt >= PRE_QUEST_STALL_MS) {
+                pre.active = false;
+                addLog('[spend] задания не продвигаются — перехожу к трате выносливости', 'warn');
+                startSpend(g, pre.amount);
+                notifyHub();
+                updatePanel();
+                return;
+            }
+            // Задания принимаются и сдаются в городе. Если персонаж стоит на
+            // карте мира без авто-поиска и без свежей попытки входа в стадию —
+            // возвращаем его в город, иначе фаза простоит до таймаута.
+            const searching = !!(g.SLogicsCore && g.SLogicsCore.AutoSearching);
+            const entering = state.enterTry && now - num(state.enterTry.at) < HURDLE_FAIL_MS;
+            if (scene === 'world' && !searching && !entering) {
+                forceReturnToTown(g, 'сначала задания');
+            }
+        }
         // Хвост серии стамины: выход в город мог быть отложен ради карточки
         // награды. Докручиваем его и при выключенной автоматике, иначе герой
         // остался бы на экране пройденной стадии.
@@ -11421,9 +11850,9 @@ if (__S777.enabled('autoQuest')) {
         const returning = driveReturnHome(g, scene, quests);
         const inTown = !scene || scene === 'town';
         const allowQuests = !!manual || (inTown && !returning);
-        const canAccept = allowQuests && (manual === 'accept' || (autoOn && cfg.autoAccept));
-        const canComplete = allowQuests && (manual === 'complete' || (autoOn && cfg.autoComplete));
-        const canGo = allowQuests && (manual === 'go' || (autoOn && cfg.autoGo));
+        const canAccept = allowQuests && (manual === 'accept' || ((autoOn && cfg.autoAccept) || prePhase));
+        const canComplete = allowQuests && (manual === 'complete' || ((autoOn && cfg.autoComplete) || prePhase));
+        const canGo = allowQuests && (manual === 'go' || ((autoOn && cfg.autoGo) || prePhase));
 
         // 1. Разбираем текущие задания по типу и прогрессу.
         //    Готовые к сдаче (STATE_TASKBACK) — сдаём.
@@ -11565,7 +11994,14 @@ if (__S777.enabled('autoQuest')) {
 
         if (manual) addLog('ручная команда: ' + manual, 'action');
 
-        if (!autoOn && !manual) {
+        if (state.spendPre.active) {
+            setStatus('сначала квесты', state.availableCount + ' доступно · ' +
+                state.currentCount + ' текущих · затем стамина', {
+                statusKey: 'status.spendPre',
+                reasonKey: 'reason.spendPre',
+                reasonVars: { available: state.availableCount, current: state.currentCount },
+            });
+        } else if (!autoOn && !manual) {
             setStatus('пауза', 'авто выключено', {
                 statusKey: 'status.paused', reasonKey: 'reason.autoOff',
             });
@@ -11812,7 +12248,7 @@ if (__S777.enabled('autoQuest')) {
         const html = state.log.map((e) => {
             const cls = e.level && e.level !== 'info' ? ' aq-' + e.level : '';
             return '<div class="aq-log-line' + cls + '"><span class="aq-log-time">' + escHtml(e.time) +
-                '</span>' + escHtml(e.text) + (e.count > 1 ? '<span class="aq-log-count">×' + e.count + '</span>' : '') +
+                '</span>' + escHtml(translateLog(e.text, lang)) + (e.count > 1 ? '<span class="aq-log-count">×' + e.count + '</span>' : '') +
                 '</div>';
         }).join('');
         if (el.log.__aqHtml === html) return;
@@ -11834,17 +12270,25 @@ if (__S777.enabled('autoQuest')) {
                 done: s.done, total: s.total, stage: stageLabel(getGame(), s.mission),
             }, lang);
         }
+        if (state.spendPre.active) {
+            return trKey('spend.preHint', {
+                available: state.availableCount, current: state.currentCount,
+            }, lang);
+        }
         if (s.resultKey) return trKey(s.resultKey, s.resultVars, lang);
-        return trKey('spend.hint', null, lang);
+        // Пояснение к разделу теперь стоит под заголовком (data-aq-text),
+        // поэтому внизу карточки его не дублируем.
+        return '';
     }
 
     function refreshSpendUi(lang) {
         if (!panel) return;
         const s = state.spend;
+        const busy = !!s.active || !!state.spendPre.active;
         if (el.spendGo) {
-            el.spendGo.textContent = trKey(s.active ? 'btn.spendStop' : 'btn.spendGo', null, lang);
-            el.spendGo.title = trKey(s.active ? 'btn.spendStopHint' : 'btn.spendGoHint', null, lang);
-            el.spendGo.classList.toggle('aq-stop', !!s.active);
+            el.spendGo.textContent = trKey(busy ? 'btn.spendStop' : 'btn.spendGo', null, lang);
+            el.spendGo.title = trKey(busy ? 'btn.spendStopHint' : 'btn.spendGoHint', null, lang);
+            el.spendGo.classList.toggle('aq-stop', busy);
         }
         if (el.spendNote) {
             const text = spendNoteText(lang);
@@ -11930,8 +12374,8 @@ if (__S777.enabled('autoQuest')) {
             '    <ul id="aq-avail" class="aq-list"></ul>',
             '  </div>',
             '  <div class="aq-sec-h" data-aq-text="sec.spend"></div>',
+            '  <div class="aq-sec-hint" data-aq-text="spend.hint"></div>',
             '  <div class="aq-card aq-spend">',
-            '    <label class="aq-spend-label" for="aq-spend-count" data-aq-text="spend.label"></label>',
             '    <div class="aq-spend-row">',
             '      <input type="number" id="aq-spend-count" class="aq-spend-input" min="1" max="9999" step="1" inputmode="numeric" data-aq-title="spend.hint">',
             '      <button type="button" id="aq-spend-go" class="aq-act primary"></button>',
@@ -11991,6 +12435,7 @@ if (__S777.enabled('autoQuest')) {
         'text-transform:uppercase;letter-spacing:1.3px;color:#a5b4fc;}',
         '#aq-panel .aq-sec-h::before{content:"";flex:0 0 auto;width:3px;height:12px;border-radius:999px;',
         'background:linear-gradient(180deg,var(--s777-violet),var(--s777-teal));}',
+        '#aq-panel .aq-sec-hint{color:var(--s777-muted);font-size:10.5px;line-height:1.4;margin:-1px 0 1px;}',
         '#aq-panel .aq-master{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;min-height:40px;',
         'padding:8px 12px;border-radius:11px;border:1px solid rgba(148,163,184,.25);background:rgba(255,255,255,.06);',
         'color:var(--s777-text);font:inherit;font-size:12px;font-weight:800;letter-spacing:.25px;cursor:pointer;',
@@ -12023,7 +12468,6 @@ if (__S777.enabled('autoQuest')) {
         'border-color:rgba(167,139,250,.7);color:#fff;}',
         '#aq-panel .aq-act.primary:hover{background:linear-gradient(135deg,#a78bfa,#7c3aed);}',
         '#aq-panel .aq-spend{display:flex;flex-direction:column;gap:7px;}',
-        '#aq-panel .aq-spend-label{font-size:10.5px;font-weight:700;color:var(--s777-muted);}',
         '#aq-panel .aq-spend-row{display:flex;gap:6px;align-items:stretch;}',
         '#aq-panel .aq-spend-input{flex:0 0 84px;min-width:0;min-height:32px;padding:5px 8px;border-radius:9px;',
         'border:1px solid rgba(148,163,184,.24);background:rgba(255,255,255,.06);color:#e2e8f0;',
@@ -12150,7 +12594,6 @@ if (__S777.enabled('autoQuest')) {
         'border-color:rgba(24,24,27,.24);color:#18181b;}',
         ':host([data-theme="light"]) #aq-panel .aq-spend-input{background:#fff;',
         'border-color:rgba(24,24,27,.24);color:#18181b;}',
-        ':host([data-theme="light"]) #aq-panel .aq-spend-label{color:#52525b;}',
         ':host([data-theme="light"]) #aq-panel .aq-log-line.aq-ok{color:#0f766e;}',
         ':host([data-theme="light"]) #aq-panel .aq-log-line.aq-action{color:#6d28d9;}',
         ':host([data-theme="light"]) #aq-panel .aq-log-line.aq-warn{color:#b45309;}',
@@ -12244,7 +12687,8 @@ if (__S777.enabled('autoQuest')) {
         }
 
         // «Потратить стамину»: число фиксируется при Go; пока серия идёт,
-        // кнопка превращается в «Стоп».
+        // кнопка превращается в «Стоп». Если до серии есть выполнимые
+        // задания, Go! сначала запускает их и только потом тратит стамину.
         if (el.spendCount) {
             el.spendCount.value = String(Math.max(1, Math.round(num(cfg.spendAmount, 1))));
             const saveAmount = () => {
@@ -12266,13 +12710,14 @@ if (__S777.enabled('autoQuest')) {
                 e.preventDefault();
                 e.stopPropagation();
                 if (state.spend.active) { stopSpend(); return; }
+                if (state.spendPre.active) { stopSpendPre('кнопка'); return; }
                 const g = getGame();
                 if (!g) { addLog('нет игры', 'warn'); updatePanel(); return; }
                 const amount = Math.max(1, Math.min(9999,
                     Math.round(num(el.spendCount && el.spendCount.value, cfg.spendAmount))));
                 cfg.spendAmount = amount;
                 saveJSON(CFG_KEY, cfg);
-                startSpend(g, amount);
+                startSpendWithQuests(g, amount);
                 notifyHub();
                 updatePanel();
             });
