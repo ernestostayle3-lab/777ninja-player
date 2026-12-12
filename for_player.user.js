@@ -7511,10 +7511,9 @@ if (__S777.enabled('autoQuest')) {
  *      (`FSceneModel.MissionId`) сверяется с заданием и последним входом
  *      (`state.enterTry`): чужая стадия не воюется, модуль выходит в город и
  *      перецеливается. Повторный Stage cleared тоже сразу уводит в город.
- *   7. награду стадии (три карточки `TPassNodalWindow`) забирает сам: при
- *      бесплатном VIP-просмотре берёт лучшую, иначе — карточку, которая в
- *      прошлый раз оказалась лучшей на этой миссии (или среднюю); окно
- *      закрывает сразу после выбора, без пауз на анимацию.
+ *   7. награду стадии (три карточки `TPassNodalWindow`) забирает сам: сразу
+ *      выбирает случайную карточку, без запроса содержимого у сервера;
+ *      закрывает окно сразу после выбора, без пауз на анимацию.
  *   8. проигранный кампанийный бой (`SC_SingleBattleResult`, `FIsWin = false`)
  *      сразу останавливает автоматику и серию стамины: после поражения нет ни
  *      повторного BattleStart, ни ожидания «бой идёт». Окно поражения остаётся
@@ -7658,7 +7657,7 @@ if (__S777.enabled('autoQuest')) {
 
     const LOG_PREFIX = '[auto-quest]';
     const CFG_KEY = 'aq_cfg_v1';
-    const MODULE_VERSION = '1.10.18';
+    const MODULE_VERSION = '1.10.25';
     // Уровни журнала: в панели каждая строка окрашена, в консоли — префикс.
     const LOG_LEVELS = { info: '·', action: '▶', ok: '✓', warn: '!', err: '✕' };
     const LOG_LIMIT = 200;       // сколько строк хранить
@@ -7770,6 +7769,7 @@ if (__S777.enabled('autoQuest')) {
             'spend.noVitalityServer': 'Server refused (code 86): {done}/{total}',
             'spend.wrongMission': 'Wrong mission opened: {stage} · {done}/{total}',
             'spend.enterFailed': 'Cannot enter: {stage} (code {code}) · {done}/{total}',
+            'spend.stageCleared': 'Stage already cleared: {stage} — a manual Reset is required · {done}/{total}',
             'spend.noStage': 'No available stage — see the journal for details',
             'spend.groupsNotThree': 'Stage entry: Monsters Left {groups}, expected 3 — stopped, returning to town ({done}/{total})',
             'btn.spendGo': 'Go!',
@@ -7884,6 +7884,7 @@ if (__S777.enabled('autoQuest')) {
             'spend.noVitalityServer': 'Сервер отказал (код 86): {done}/{total}',
             'spend.wrongMission': 'Открыта чужая миссия: {stage} · {done}/{total}',
             'spend.enterFailed': 'Не пускает: {stage} (код {code}) · {done}/{total}',
+            'spend.stageCleared': 'Стадия уже зачищена: {stage} — нужен ручной Reset · {done}/{total}',
             'spend.noStage': 'Нет доступной стадии — подробности в журнале',
             'spend.groupsNotThree': 'На входе Monsters Left {groups}, а должно быть 3 — остановлено, выхожу в город ({done}/{total})',
             'btn.spendGo': 'Go!',
@@ -7994,6 +7995,14 @@ if (__S777.enabled('autoQuest')) {
         [/^SC_StarInfo с ошибкой: код (\d+)( «.+»)? — стадия не засчитана$/, 'SC_StarInfo error: code $1$2 — stage not counted'],
         [/^SC_StarInfo: миссия (\d+)( \(входили в \d+\))? засчитана(, слой\/звезда \d+)?$/, 'SC_StarInfo: mission $1$2 counted$3'],
         [/^повторный Stage cleared \(миссия (\d+)\): выхожу в город$/, 'repeated Stage cleared (mission $1): returning to town'],
+        [/^стадия (.+?) уже засчитана сервером \(Stage cleared\): бой не начнётся — вернусь к ней позже или после Reset$/, 'stage $1 is already counted by the server (Stage cleared): no battle will start — I will return to it later or after a Reset'],
+        [/^стадия (.+?) уже засчитана \(Stage cleared, код 87\): бой не начать — вернусь позже или после Reset$/, 'stage $1 is already counted (Stage cleared, code 87): cannot start a battle — I will return later or after a Reset'],
+        [/^\[quest\] стадий недоступно \(Stage cleared \/ 5 звёзд\): (\d+)( \((.+)\))? — обхожу до повторной попытки$/, '[quest] stages unavailable (Stage cleared / 5 stars): $1$2 — skipped until the next attempt'],
+        [/^\[stage\] миссия (\d+) уже засчитана \(Stage cleared\): вход не повторяю до Reset или повтора$/, '[stage] mission $1 is already counted (Stage cleared): not entering again until a Reset or retry'],
+        [/^\[stage\] миссия (\d+) уже засчитана сервером: бой не начинаю, выхожу в город$/, '[stage] mission $1 is already counted by the server: not starting a battle, returning to town'],
+        [/^сцена миссии (.+) уже засчитана: бой не начинаю, выхожу в город$/, 'scene of mission $1 is already counted: not starting a battle, returning to town'],
+        [/^\[spend\] Стадия уже зачищена: (.+?) — нужен ручной Reset · (\d+)\/(\d+)$/, '[spend] Stage already cleared: $1 — a manual Reset is required · $2/$3'],
+        [/^сброс стадии( \((.+)\))?: отметки «Stage cleared» сняты$/, 'stage reset$1: "Stage cleared" marks cleared'],
         [/^бой не начался: сервер ответил кодом 86 «(.+)» — не хватает выносливости \((.+)\)\. Она восстанавливается 1 за 30 минут: стадию не трогаю, чтобы не крутить вход\/выход\.$/, 'Battle did not start: server replied code 86 "$1" — not enough Vitality ($2). It recovers 1 per 30 minutes: not touching the stage to avoid enter/exit loops.'],
         [/^сервер не начал бой \((.+)\): код (\d+)( «.+»)?, выносливость (.+)$/, 'server did not start the battle ($1): code $2$3, Vitality $4'],
         [/^\[battle\] бой подтверждён сервером \((.+)\): выносливость (.+)(, код неизвестен)?$/, '[battle] battle confirmed by server ($1): Vitality $2$3'],
@@ -8001,9 +8010,6 @@ if (__S777.enabled('autoQuest')) {
         [/^бой завершён: окно подтверждено автоматически, дальше — следующая волна\/выход$/, 'Battle finished: result window confirmed automatically, next wave/exit'],
         [/^\[reward\] карточка (\d+) из 3: (.+)$/, '[reward] card $1 of 3: $2'],
         [/^\[reward\] карточки: (.+)$/, '[reward] cards: $1'],
-        [/^\[reward\] карточки раскрыты сервером$/, '[reward] cards revealed by server'],
-        [/^\[reward\] просмотр карточек не ответил(.+)?$/, '[reward] card preview did not respond$1'],
-        [/^\[reward\] просмотр карточек: бесплатно \(VIP\)$/, '[reward] card preview: free (VIP)'],
         [/^следующий слой не открылся \((.+)\): код (\d+)( «.+»)?$/, 'next layer did not open ($1): code $2$3'],
         [/^\[spend\] сервер не открывает следующий слой: стадия окончена, выхожу в город$/, '[spend] server does not open the next layer: stage over, exiting to town'],
         [/^пакет боя (\d+) \((.+)\)$/, 'battle packet $1 ($2)'],
@@ -8028,7 +8034,7 @@ if (__S777.enabled('autoQuest')) {
         [/^стадия не та: (.+) — выхожу в город и перецеливаюсь на текущее задание$/, 'wrong stage: $1 — exiting to town and retargeting to the current quest'],
         [/^волна зачищена: осталось групп (\d+) · (.+)$/, 'wave cleared: groups left $1 · $2'],
         [/^\[battle\] BattleStart уже отправлен при входе \(миссия (\d+)\): жду бой без дубля, групп (\d+)$/, '[battle] BattleStart already sent on entry (mission $1): waiting for the battle without a duplicate, groups $2'],
-        [/^\[battle\] бой идёт \(SC_FightOk (\d+) с назад, групп (\d+)\): без повторного BattleStart$/, '[battle] battle in progress (SC_FightOk $1 s ago, groups $2): no repeated BattleStart'],
+        [/^\[battle\] бой идёт \(SC_FightOk подтверждён, групп (\d+)\): повторный BattleStart не шлю$/, '[battle] battle in progress (SC_FightOk confirmed, groups $1): not sending another BattleStart'],
         [/^\[battle\] старт боя: (.+?) · групп в слое (\d+) · выносливость (.+)$/, '[battle] battle start: $1 · groups in layer $2 · Vitality $3'],
         [/^\[battle\] повтор BattleStart \(бой не подтверждён\): групп (\d+), выносливость (.+)$/, '[battle] BattleStart retry (battle not confirmed): groups $1, Vitality $2'],
         [/^\[battle\] жду повтор BattleStart: ещё (\d+) с$/, '[battle] waiting for BattleStart retry: $1 s left'],
@@ -8103,6 +8109,12 @@ if (__S777.enabled('autoQuest')) {
     // Частые фрагменты внутри строк: значения why/source/verb, подписи
     // выносливости и стадий. Порядок — от длинных фраз к отдельным словам.
     const LOG_FRAGMENTS = [
+        [/игра запущена: заставка загрузки скрыта/g, 'game started: loading overlay hidden'],
+        [/бой завис: группы (\d+) не меняются (\d+) с/g, 'battle stuck: groups $1 unchanged for $2 s'],
+        [/бой завис/g, 'battle stuck'],
+        [/SC_FightOk подтверждён/g, 'SC_FightOk confirmed'],
+        [/повторный BattleStart не шлю/g, 'not sending another BattleStart'],
+        [/выхожу в город/g, 'exiting to town'],
         [/ \(запас (\d+)\)/g, ' (reserve $1)'],
         [/ · не хватает, жду восстановления \(1 за 30 мин\)/g, ' · not enough, waiting for recovery (1 per 30 min)'],
         [/Готово: пройдено /g, 'Done: cleared '],
@@ -8116,10 +8128,6 @@ if (__S777.enabled('autoQuest')) {
         [/Нет доступной стадии — подробности в журнале/g, 'No available stage — see the journal'],
         [/На входе Monsters Left (.+?), а должно быть (\d+)/g, 'At entry Monsters Left $1, but expected $2'],
         [/ — остановлено, выхожу в город/g, ' — stopped, exiting to town'],
-        [/по подсказке прошлого прохода/g, 'by the previous run hint'],
-        [/лучшая из известных наград/g, 'best of known rewards'],
-        [/сервер не раскрыл карточки/g, 'server did not reveal the cards'],
-        [/награды неизвестны/g, 'rewards unknown'],
         [/слой без монстров и без двери/g, 'layer without monsters and without a door'],
         [/следующего слоя нет/g, 'no next layer'],
         [/слой не открылся/g, 'layer did not open'],
@@ -8151,6 +8159,8 @@ if (__S777.enabled('autoQuest')) {
         [/не раскрыты/g, 'not revealed'],
         [/предыдущей доступной стадии нет/g, 'no previous available stage'],
         [/предыдущей стадии нет/g, 'no previous stage'],
+        [/уже засчитана сервером/g, 'already counted by the server'],
+        [/уже засчитан — беру другую стадию/g, 'already counted — taking another stage'],
         [/\(ур\. (\d+)\)/g, '(lvl $1)'],
         [/выше уровня /g, 'above level '],
         [/звезда #/g, 'star #'],
@@ -8208,8 +8218,10 @@ if (__S777.enabled('autoQuest')) {
         [/вместо/g, 'instead of'],
         [/\(всего (\d+)\)/g, '(total $1)'],
         [/ · осталось (\d+)/g, ' · $1 left'],
-        [/\(лучшей была (\d+)\)/g, '(best was $1)'],
-        [/\(взята лучшая\)/g, '(best taken)'],
+        [/случайный выбор/g, 'random pick'],
+        [/(\d+): опыт (\d+), серебро (\d+)/g, '$1: exp $2, silver $3'],
+        [/, предметы (\d+)/g, ', items $1'],
+        [/←взята/g, '←taken'],
         [/\(входили в (\d+)\)/g, '(entered $1)'],
         [/слой\/звезда/g, 'layer/star'],
         [/SC_StarInfo, миссия/g, 'SC_StarInfo, mission'],
@@ -8415,9 +8427,16 @@ if (__S777.enabled('autoQuest')) {
     const ESCAPE_GRACE_MS = 4000;   // пауза после аварийного Enter_Town, ждём смену сцены
     const NOVITAL_BACKOFF_MS = 30000; // после отказа 86 не долбим сервер чаще, чем раз в 30 с
     const FIGHT_GUARD_MS = 45000;    // после SC_FightOk не шлём BattleStart, пока бой не разрешён
+    const FIGHT_LOG_MS = 15000;      // «пульс» строки «бой идёт» (текст без секунд, иначе дедуп не работает)
+    const FIGHT_STUCK_MS = 150000;   // группы не меняются дольше — бой считается зависшим
+    const FIGHT_STUCK_BACKOFF_MS = 60000; // после зависшего боя не входим в ту же миссию минуту
     const FAST_ENTRY_GUARD_MS = 3000; // после быстрого входа не дублируем BattleStart, пока грузится сцена
     const SPEND_REQUIRED_GROUPS = 3; // «Потратить стамину»: на входе должно быть ровно 3 группы
     const NO_SCENE_BACKOFF_MS = 60000; // не входим в ту же стадию без живой сцены минуту
+    const STAGE_DONE_MS = 3600000;   // «Stage cleared»: стадию не трогаем (снимает Reset/перезапуск)
+    const ENTER_ASSESS_MS = 8000;    // SC_StarInfo в это время после входа = оценка уже зачищенной стадии
+    const CLEARED_SCENE_MS = 15000;  // сцену засчитанной стадии не воюем (сервер ответит «Stage cleared»)
+    const MISSION_MAX_STARS = 5;     // TNodalMission.MAX_STAR: полностью пройденная стадия
     const SPEND_TICK_MS = 300;       // ускоренный цикл на время серии «Потратить стамину»
     const SPEND_COMBAT_MS = 400;     // ускоренный шаг цепочки город → карта → вход в серии
     // Сколько ждать прогресса заданий перед тем, как перейти к трате
@@ -8468,6 +8487,7 @@ if (__S777.enabled('autoQuest')) {
         world: null,
         enterErr: null,       // { code, at, mission } — последний отказ CS_Enter_Hurdle
         enterTry: null,       // { city, mission, clamped, at } — последняя попытка входа
+        stageDone: new Map(), // mission -> { at, reason }: сервер ответил «Stage cleared», бой невозможен
         available: [],
         current: [],
         availableCount: 0,
@@ -8493,6 +8513,8 @@ if (__S777.enabled('autoQuest')) {
         skipPersisted: false, // авто-скип уже записан в localStorage Battle Skip
         clearedAt: 0,         // время SC_StarInfo: стадия пройдена, нужен возврат в город
         clearedCooldownUntil: 0, // не повторять «стадия пройдена» сразу после города
+        clearedMission: null, // { mission, at } — стадия, засчитанная в этом заходе (сцену не воюем)
+        lastWaveAt: 0,        // время последней зачищенной волны в бою (реальный прогресс стадии)
         lastStar: null,       // { city, mission, star, at } — последний SC_StarInfo: какая миссия зачищена
         returnAt: 0,          // время последнего CS_LOBBY_Enter_Town (обычно или аварийно)
         escapeAt: 0,          // время последнего аварийного «Back → Back to City»
@@ -8508,6 +8530,7 @@ if (__S777.enabled('autoQuest')) {
         battleResult: null,   // { at, confirmed } — последний серверный результат боя
         defeat: null,         // { handle, at } — проигранный бой уже обработан
         noScene: null,        // { at, mission } — вышли из стадии, не поймав живую боевую сцену
+        fightStuck: null,     // { at, mission } — бой завис (группы не менялись), пауза миссии
         // Окно награды (три карточки): какой выбор уже сделан и какая карточка
         // оказалась лучшей в прошлый раз (в серии стадия повторяется).
         reward: {
@@ -8515,15 +8538,9 @@ if (__S777.enabled('autoQuest')) {
             status: -1,       // последний увиденный FStatus
             mission: 0,       // FPassNodalId окна
             at: 0,            // когда увидели новое окно (Status_CanGet)
-            queryAt: 0,       // когда попросили показать содержимое карточек
-            revealAt: 0,      // когда сервер раскрыл карточки (QueryChestRet)
             pickAt: 0,        // когда отправили выбор карточки
             index: -1,        // выбранная карточка (0..2)
-            base: '',         // подпись FRewards в момент открытия окна
             reported: false,  // награда уже записана в журнал
-            lookFails: 0,     // просмотр не раскрыл карточки (сервер не умеет/молчит)
-            lookBlocked: false, // после двух неудач просмотр в этой сессии не просим
-            lesson: null,     // { mission, index, at } — лучшая карточка прошлого прохода
         },
         // Ручная серия «Потратить стамину»: N проходов одной последней
         // доступной стадии. Пока active, авто-квесты не трогают сцену.
@@ -9056,15 +9073,57 @@ if (__S777.enabled('autoQuest')) {
         }
         const g = getGame();
         const mission = num(info && info.mission);
+        const star = num(info && info.star);
+        const now = Date.now();
         state.lastStar = {
-            city: num(info && info.city), mission, star: num(info && info.star), at: Date.now(),
+            city: num(info && info.city), mission, star, at: now,
         };
         // Сверка с текущей стадией: сервер засчитал `mission`, а входили мы в
         // `entered`. Расхождение возможно только у предстадии кампании — тогда
         // это нормально; в остальных случаях пишем предупреждение.
         const entered = num(state.enterTry && state.enterTry.mission);
+        const enteredAt = num(state.enterTry && state.enterTry.at);
+        // Признак реального боя — зачищенная волна (группы в слое уменьшились)
+        // после входа. SC_FightOk сам по себе ничего не доказывает: при входе в
+        // уже пройденную стадию сервер тоже подтверждает бой, но тут же
+        // присылает SC_StarInfo, не дав сцене ни одной волны.
+        const waveSeen = !!(enteredAt > 0 && num(state.lastWaveAt) >= enteredAt);
+        // Честная зачистка всегда поднимает звезду миссии. Если сервер вернул
+        // ту же звезду, что была до входа, боя не было — стадия уже пройдена.
+        const starBefore = num(state.enterTry && state.enterTry.starBefore);
+        const starNotRaised = starBefore > 0 ? star <= starBefore : true;
+        // Оценка уже пройденной стадии. Сервер присылает SC_StarInfo сразу
+        // после входа в миссию, которую проходить больше не нужно; реального
+        // боя в этом заходе не было (ни одна волна не зачищена, звезда та же).
+        // Именно из-за этого модуль писал «стадия пройдена» без боя, уходил в
+        // город и заходил снова — по кругу, пока сервер не отвечал на
+        // BattleStart кодом 87 «Stage cleared». Запоминаем миссию и больше её
+        // не трогаем до Reset или истечения паузы (STAGE_DONE_MS).
+        // В мгновенном режиме бои пропускает Battle Skip, поэтому волн не
+        // видно даже у честной зачистки — там оценку не применяем.
+        const assessed = !!(mission > 0 && mission === entered && enteredAt > 0 &&
+            now - enteredAt < ENTER_ASSESS_MS && !waveSeen && !cfg.instant && star > 0 &&
+            starNotRaised);
+        if (assessed) {
+            if (noteStageDone(mission, 'SC_StarInfo сразу после входа')) {
+                addLog('стадия ' + stageLabel(g, mission) + ' уже засчитана сервером ' +
+                    '(Stage cleared): бой не начнётся — вернусь к ней позже или после Reset', 'warn');
+            }
+            state.clearedMission = { mission, at: now };
+            // FIsPass после такой оценки «протух»: монстров нет, окно наград
+            // показывать нечего. Снимаем флаг, чтобы он не считался зачисткой
+            // следующей стадии.
+            if (looksLikeBattleScene(proc)) state.battleScene = proc;
+            resetPassFlag();
+            state.enterErr = null;
+            state.enterTry = null;
+            state.combat.clear();
+            if (g && sceneOf(g) === 'battle') {
+                forceReturnToTown(g, 'стадия уже зачищена');
+            }
+            return;
+        }
         if (mission > 0) {
-            const star = num(info && info.star);
             detail('star-mission:' + mission, 'SC_StarInfo: миссия ' + mission +
                 (mission !== entered && entered > 0 ? ' (входили в ' + entered + ')' : '') +
                 ' засчитана' + (star ? ', слой/звезда ' + star : ''), 'info', 4000);
@@ -9094,6 +9153,22 @@ if (__S777.enabled('autoQuest')) {
                     (text || 'Not enough Orders') + '» — не хватает выносливости (' +
                     vitalityText(v) + '). Она восстанавливается 1 за 30 минут: ' +
                     'стадию не трогаю, чтобы не крутить вход/выход.', 'err');
+            } else if (code === 87) {
+                // Код 87 — «Stage cleared»: стадия уже полностью пройдена,
+                // сервер бой не начнёт. Запоминаем миссию, чтобы не входить в
+                // неё по кругу (quest-цель могла остаться именно на ней).
+                // state.enterTry мог уже обнулиться (например, после выхода в
+                // город по SC_StarInfo), поэтому берём миссию из боевой сцены
+                // и последней оценки: цель — не потерять миссию совсем.
+                const mission = num(state.enterTry && state.enterTry.mission) ||
+                    num(state.pendingBattle && state.pendingBattle.mission) ||
+                    sceneMissionOf(state.battleScene) ||
+                    num(state.lastStar && state.lastStar.mission);
+                state.pendingBattle = null;
+                if (noteStageDone(mission, 'SC_FightOk, код 87')) {
+                    addLog('стадия ' + stageLabel(g, mission) + ' уже засчитана ' +
+                        '(Stage cleared, код 87): бой не начать — вернусь позже или после Reset', 'warn');
+                }
             } else {
                 detail('fightok-err:' + code, 'сервер не начал бой (' + source + '): код ' +
                     code + (text ? ' «' + text + '»' : '') + ', выносливость ' + vitalityText(v),
@@ -9245,23 +9320,14 @@ if (__S777.enabled('autoQuest')) {
     // действия сама, иначе серия стамины уходила бы в следующую стадию, не
     // забрав награду, а окно оставалось бы висеть поверх сцены.
     //
-    // Содержимое карточек сервер раскрывает только в ответе на выбор
-    // (ReceiveChestRet), поэтому до клика значения видны лишь после запроса
-    // просмотра (LookBoxInfo). Кнопку просмотра клиент рисует только на
-    // FB-стадиях (`btn_lookat.visible = PASSTYPE_FB == FPassType`), но сам
-    // запрос сервер принимает и на обычных кампанийных (Nodal) стадиях: в
-    // живом логе QueryChest → QueryChestRet вернул настоящие награды. Поэтому
-    // просмотр шлём на любой стадии, но только бесплатный (VIP ≥ 3); платный
-    // не шлём никогда. Как только сервер раскрыл карточки (пришёл ответ на
-    // просмотр) или числа сменились, сразу берём лучшую: серия важнее
-    // анимации, пауз на показ нет. Если ответа нет 3 с — берём карточку,
-    // которая в прошлый раз оказалась лучшей для этой же миссии, иначе среднюю.
+    // Содержимое карточек больше не запрашиваем: выбор случайный, без
+    // запроса просмотра (QueryChest). Сервер раскрывает все три карточки
+    // только в ответе на сам выбор (ReceiveChestRet) — по нему пишем в
+    // журнал, что было в карточках, но на выбор это уже не влияет.
     const REWARD_CAN_GET = 1;         // TPassNodalWindow.Status_CanGet
     const REWARD_CAN_RETURN = 2;      // TPassNodalWindow.Status_CanReturn
     const REWARD_SETTLE_MS = 250;     // окно дорисовывается после SC_StarInfo
-    const REWARD_LOOK_WAIT_MS = 3000; // ждём ответ на запрос просмотра
     const REWARD_BUSY_MS = 6000;      // дольше не придерживаем выход из стадии
-    const REWARD_BLIND_INDEX = 1;     // без данных — средняя карточка
 
     function rewardValuesOf(win, index) {
         try {
@@ -9274,49 +9340,9 @@ if (__S777.enabled('autoQuest')) {
         } catch { return null; }
     }
 
-    function rewardKnown(win) {
-        for (let i = 0; i < 3; i++) {
-            const v = rewardValuesOf(win, i);
-            if (v && (v.exp > 0 || v.money > 0 || v.items > 0)) return true;
-        }
-        return false;
-    }
-
-    // Подпись трёх карточек. Окно переиспользуется между стадиями и не
-    // очищает FRewards, поэтому «есть числа» ещё не значит «это награды
-    // текущей стадии»: сравниваем с подписью на момент открытия окна.
-    function rewardSignature(win) {
-        const parts = [];
-        for (let i = 0; i < 3; i++) {
-            const v = rewardValuesOf(win, i);
-            parts.push(v ? v.exp + '/' + v.money + '/' + v.items : '-');
-        }
-        return parts.join('|');
-    }
-
-    // Опыт и серебро — основные ценности карточки; предметы оцениваем условно,
-    // чтобы карточка с предметом не проигрывала пустой. Точные числа нужны
-    // только для сравнения трёх вариантов между собой.
-    function rewardScoreOf(v) {
-        if (!v) return 0;
-        return v.exp + v.money + v.items * 10;
-    }
-
-    function bestRewardIndex(win) {
-        let best = REWARD_BLIND_INDEX;
-        let bestScore = 0;
-        for (let i = 0; i < 3; i++) {
-            const score = rewardScoreOf(rewardValuesOf(win, i));
-            if (score > bestScore) { bestScore = score; best = i; }
-        }
-        return best;
-    }
-
-    function blindRewardIndex(mission) {
-        const lesson = state.reward.lesson;
-        const idx = num(lesson && lesson.index, -1);
-        if (lesson && num(lesson.mission) === num(mission) && idx >= 0 && idx <= 2) return idx;
-        return REWARD_BLIND_INDEX;
+    // Случайная карточка: содержимое не смотрим и у сервера не спрашиваем.
+    function randomRewardIndex() {
+        return Math.floor(Math.random() * 3);
     }
 
     function rewardWindowOf() {
@@ -9329,39 +9355,11 @@ if (__S777.enabled('autoQuest')) {
         return null;
     }
 
-    function vipFreeLook(g) {
-        try {
-            const ch = characterOf(g);
-            return !!(ch && ch.VipData && ch.VipData.FreeLook);
-        } catch { return false; }
-    }
-
-    // Просмотр бесплатный при VIP ≥ 3 (`FVipData.FreeLook`) — платный запрос
-    // (10 золота) не отправляем никогда. Раньше здесь стоял ещё и запрет по
-    // типу стадии (только FB), потому что клиент прячет кнопку просмотра на
-    // Nodal; но сервер принимает тот же запрос и на Nodal, поэтому шлём его
-    // везде, где он бесплатный.
-    function lookChestAllowed(g) {
-        try {
-            if (state.reward.lookBlocked) return false;
-            return vipFreeLook(g);
-        } catch { return false; }
-    }
-
-    function sendLookChest(g, win) {
-        try {
-            const world = !!(win && win.FIsInWorldMap);
-            return sendPacketNoPayload(g, world
-                ? 'PACKETID_CS_LOBBY_WorldMap_QueryChest'
-                : 'PACKETID_CS_LOBBY_Hurdle_QueryChest');
-        } catch (err) { log('look chest', err); return false; }
-    }
-
     // Выбор карточки — ровно то, что делает клик по «mc_box_N»: тот же пакет
     // CS_LOBBY_Hurdle_ReceiveChest с индексом. Клиент сразу переводит окно в
     // CanReturn, поэтому повторно выбор не отправится.
     function pickRewardCard(win, index, why) {
-        const idx = Math.max(0, Math.min(2, Math.round(num(index, REWARD_BLIND_INDEX))));
+        const idx = Math.max(0, Math.min(2, Math.round(num(index, 0))));
         try {
             win.OnGetReward({ currentTarget: { name: 'mc_box_' + idx } });
             detail('reward-pick:' + num(win.FPassNodalId),
@@ -9375,25 +9373,18 @@ if (__S777.enabled('autoQuest')) {
         try { win.Visible = false; } catch { /* ignore */ }
     }
 
-    // Ответ на выбор содержит все три карточки: по нему видно, была ли взята
-    // лучшая, и запоминается подсказка для следующего прохода этой миссии.
+    // Ответ на выбор содержит все три карточки: пишем в журнал, что было
+    // в карточках. Выбор уже сделан случайно, на него это не влияет.
     function reportReward(win, index) {
         const parts = [];
-        let best = -1;
-        let bestScore = 0;
         for (let i = 0; i < 3; i++) {
             const v = rewardValuesOf(win, i);
             if (!v) continue;
-            const score = rewardScoreOf(v);
-            if (score > bestScore) { bestScore = score; best = i; }
             parts.push((i + 1) + ': опыт ' + v.exp + ', серебро ' + v.money +
                 (v.items ? ', предметы ' + v.items : '') + (i === index ? ' ←взята' : ''));
         }
-        if (!parts.length || bestScore <= 0) return -1;
-        addLog('[reward] карточки: ' + parts.join(' · ') +
-            (best >= 0 && best !== index ? ' (лучшей была ' + (best + 1) + ')' :
-                (best >= 0 ? ' (взята лучшая)' : '')), 'ok');
-        return best;
+        if (!parts.length) return;
+        addLog('[reward] карточки: ' + parts.join(' · '), 'ok');
     }
 
     // Выход из стадии придерживается только до выбора карточки: Enter_Town
@@ -9409,19 +9400,6 @@ if (__S777.enabled('autoQuest')) {
         return !(at > 0 && now - at > REWARD_BUSY_MS);
     }
 
-    // Сервер ответил на бесплатный просмотр (QueryChestRet) — карточки текущей
-    // стадии раскрыты. Отмечаем это, чтобы выбрать лучшую сразу, не дожидаясь
-    // паузы: числа могут совпасть с прошлой стадией, и по одной подписи
-    // «свежесть» не определить.
-    function noteChestReveal(packet) {
-        if (!claimNote('chest-ret', packet)) return;
-        const r = state.reward;
-        if (!r.win) return;
-        r.revealAt = Date.now();
-        detail('reward-reveal:' + num(r.win.FPassNodalId),
-            '[reward] карточки раскрыты сервером', 'info', 1500);
-    }
-
     function autoPickReward(g) {
         const now = Date.now();
         const s = state.spend;
@@ -9432,8 +9410,8 @@ if (__S777.enabled('autoQuest')) {
         const w = rewardWindowOf();
         if (!w) { r.win = null; r.status = -1; return false; }
         if (r.win !== w) {
-            r.win = w; r.status = -1; r.at = 0; r.queryAt = 0; r.revealAt = 0;
-            r.pickAt = 0; r.mission = 0; r.index = -1; r.base = ''; r.reported = false;
+            r.win = w; r.status = -1; r.at = 0;
+            r.pickAt = 0; r.mission = 0; r.index = -1; r.reported = false;
         }
         const status = num(w.FStatus, -1);
         const mission = num(w.FPassNodalId);
@@ -9443,56 +9421,15 @@ if (__S777.enabled('autoQuest')) {
                 r.status = REWARD_CAN_GET;
                 r.mission = mission;
                 r.at = now;
-                r.queryAt = 0;
-                r.revealAt = 0;
                 r.pickAt = 0;
                 r.index = -1;
-                r.base = rewardSignature(w);
                 r.reported = false;
             }
             if (r.pickAt) return true;
-            // Серия стамины: стадия повторяется, поэтому карточку берём сразу
-            // по подсказке прошлого прохода, не ожидая паузы и раскрытия.
-            if (s.active && !r.queryAt) {
-                const lIdx = num(r.lesson && r.lesson.index, -1);
-                if (r.lesson && num(r.lesson.mission) === mission && lIdx >= 0 && lIdx <= 2) {
-                    const idx = pickRewardCard(w, lIdx, 'по подсказке прошлого прохода');
-                    if (idx >= 0) { r.pickAt = now; r.index = idx; }
-                    return true;
-                }
-            }
             if (now - r.at < REWARD_SETTLE_MS) return true;
-            // «Свежие» награды — это ответ сервера на просмотр (QueryChestRet)
-            // или изменившиеся числа. Одних известных чисел мало: окно не
-            // очищает FRewards между стадиями и может ещё показывать прошлые.
-            const fresh = rewardKnown(w) &&
-                (num(r.revealAt) > num(r.at) || rewardSignature(w) !== r.base);
-            if (fresh) {
-                if (r.queryAt) r.lookFails = 0;   // просмотр работает
-                const idx = pickRewardCard(w, bestRewardIndex(w), 'лучшая из известных наград');
-                if (idx >= 0) { r.pickAt = now; r.index = idx; }
-                return true;
-            }
-            if (r.queryAt) {
-                if (now - r.queryAt < REWARD_LOOK_WAIT_MS) return true;
-                // Ответа нет: сервер не раскрывает карточки (или просмотр не
-                // оплачен). После двух таких попыток больше не просим, чтобы
-                // не показывать игроку ошибку на каждой стадии.
-                r.lookFails = num(r.lookFails) + 1;
-                if (r.lookFails >= 2) r.lookBlocked = true;
-                detail('reward-look-fail:' + mission, '[reward] просмотр карточек не ответил' +
-                    (r.lookBlocked ? ': больше не запрашиваю' : ''), 'warn', 2000);
-                const idx = pickRewardCard(w, blindRewardIndex(mission), 'сервер не раскрыл карточки');
-                if (idx >= 0) { r.pickAt = now; r.index = idx; }
-                return true;
-            }
-            if (lookChestAllowed(g) && sendLookChest(g, w)) {
-                r.queryAt = now;
-                detail('reward-look:' + mission,
-                    '[reward] просмотр карточек: бесплатно (VIP)', 'action', 2000);
-                return true;
-            }
-            const idx = pickRewardCard(w, blindRewardIndex(mission), 'награды неизвестны');
+            // Содержимое не запрашиваем и не сравниваем: берём случайную
+            // карточку сразу, как окно дорисовалось.
+            const idx = pickRewardCard(w, randomRewardIndex(), 'случайный выбор');
             if (idx >= 0) { r.pickAt = now; r.index = idx; }
             return true;
         }
@@ -9501,8 +9438,7 @@ if (__S777.enabled('autoQuest')) {
             if (!r.pickAt) return false;   // карточку выбрал сам игрок — не мешаем
             if (!r.reported) {
                 r.reported = true;
-                const best = reportReward(w, r.index);
-                if (best >= 0 && mission > 0) r.lesson = { mission, index: best, at: now };
+                reportReward(w, r.index);
             }
             // Прячем сразу и каждый тик: клиент может показать окно ещё раз
             // через ShowPassWindow после подтверждения последней волны.
@@ -9585,25 +9521,12 @@ if (__S777.enabled('autoQuest')) {
     // через него клиент раздаёт пакеты по `FPacketRoutines`. Так `SC_StarInfo`
     // виден, даже если живой экземпляр боевой сцены не поймали, а ответ на
     // `CS_Enter_Hurdle` читается до того, как клиент сдвинет поток данных.
-    // Ответ на бесплатный просмотр карточек (QueryChestRet) — общий для боя и
-    // карты мира. Именно по нему видно, что три награды текущей стадии уже
-    // раскрыты.
-    function isChestReveal(C, id) {
-        return (C.PACKETID_SC_LOBBY_Hurdle_QueryChestRet != null &&
-                id === num(C.PACKETID_SC_LOBBY_Hurdle_QueryChestRet)) ||
-               (C.PACKETID_SC_LOBBY_WorldMap_QueryChestRet != null &&
-                id === num(C.PACKETID_SC_LOBBY_WorldMap_QueryChestRet));
-    }
-
     function onAnyPacket(proc, packet) {
         try {
             if (!proc || !packet) return;
             const g = getGame();
             const C = (g && g.CONST_NETWORK) || {};
             const id = num(packet.Identifier, -1);
-            // Отмечаем раскрытие карточек до штатного обработчика: он положит
-            // значения в окно, а следующий тик сразу выберет лучшую.
-            if (id >= 0 && isChestReveal(C, id)) noteChestReveal(packet);
             if (looksLikeBattleScene(proc)) {
                 state.battleScene = proc;
                 noteBattlePacket(proc, packet);
@@ -9612,6 +9535,12 @@ if (__S777.enabled('autoQuest')) {
             if (id >= 0 && C.PACKETID_SC_Enter_Hurdle != null &&
                 id === num(C.PACKETID_SC_Enter_Hurdle)) {
                 noteEnterHurdle(packet, 'диспетчер');
+            } else if (id >= 0 && C.PACKETID_SC_LOBBY_WorldMap_ResetFB != null &&
+                id === num(C.PACKETID_SC_LOBBY_WorldMap_ResetFB)) {
+                // Игрок сбросил кампанию (кнопка Reset) — стадии снова боевые.
+                clearStageDone('Reset');
+                // Сцену прошлой засчитанной стадии после Reset тоже не воюем.
+                state.clearedMission = null;
             }
         } catch (err) { log('packet hub', err); }
     }
@@ -9772,15 +9701,80 @@ if (__S777.enabled('autoQuest')) {
         } catch { return false; }
     }
 
+    // Сервер считает миссию уже пройденной: вход в неё не начнёт бой (приходит
+    // SC_StarInfo сразу после входа) или CS_BattleStart отклонён кодом 87
+    // «Stage cleared». Запоминаем миссию и не входим в неё по кругу: без ручного
+    // Reset (CS_LOBBY_WorldMap_ResetFB) бой там не начнётся, а старая kill-цель
+    // задания так и будет тянуть модуль в эту стадию каждый тик.
+    function noteStageDone(mission, reason) {
+        const id = num(mission);
+        if (!(id > 0)) return false;
+        const now = Date.now();
+        const prev = state.stageDone.get(id);
+        if (prev && now - num(prev.at) < STAGE_DONE_MS) return false;
+        state.stageDone.set(id, { at: now, reason: reason || '' });
+        return true;
+    }
+
+    function stageDoneRecord(mission) {
+        const id = num(mission);
+        if (!(id > 0)) return null;
+        const rec = state.stageDone.get(id);
+        if (!rec) return null;
+        if (Date.now() - num(rec.at) >= STAGE_DONE_MS) {
+            state.stageDone.delete(id);
+            return null;
+        }
+        return rec;
+    }
+
+    // Стадия, в которую модуль собирается войти по заданию. Цель подрезается
+    // до CurMissionID так же, как в stageTargetOf: именно эта миссия и будет
+    // открыта, поэтому проверяем её, а не campId задания.
+    // Почему стадию задания не трогаем. Пропускаем только то, на что сервер
+    // УЖЕ ответил отказом («Stage cleared» / мгновенный SC_StarInfo), и
+    // стадии с максимумом звёзд (5) — их сервер повторно не пускает. Города и
+    // кампании здесь не проверяем: старые стадии часто ещё боевые, и задания
+    // на них надо выполнять (иначе модуль зря пропускал бы всю цепочку).
+    function stageDoneOf(g, snap) {
+        const target = stageTargetOf(g, snap);
+        if (!target || !(target.mission > 0)) return null;
+        const rec = stageDoneRecord(target.mission);
+        if (rec) return rec;
+        // 5 звёзд — максимум для стадии (TNodalMission.MAX_STAR=5). Полностью
+        // пройденную стадию сервер не пускает повторно: отвечает «Stage cleared».
+        if (missionStarOf(g, target.mission) >= MISSION_MAX_STARS) {
+            return { at: Date.now(), reason: 'миссия пройдена на 5 звёзд' };
+        }
+        return null;
+    }
+
+    // Ручной Reset города (SC_ResetFB) снова делает стадии боевыми — снимаем
+    // все отметки, чтобы задания можно было добить сразу, не перезагружая игру.
+    function clearStageDone(source) {
+        if (!state.stageDone.size) return false;
+        state.stageDone.clear();
+        addLog('сброс стадии' + (source ? ' (' + source + ')' : '') +
+            ': отметки «Stage cleared» сняты', 'info');
+        return true;
+    }
+
     // SC_StarInfo приходит в боевой сцене только после полной зачистки миссии:
     // именно в этот момент `TProcessorBattleScene` вызывает FOnCheckTask.
     // Запоминаем событие, чтобы следующий тик вернул персонажа в город.
     // Повторные сигналы (StarInfo + FIsPass + прогресс) не должны плодить
     // одинаковые строки и накручивать счётчик стадий.
-    function markStageCleared(reason) {
+    function markStageCleared(reason, mission) {
         const now = Date.now();
         if (state.clearedAt) return false;
         if (now < state.clearedCooldownUntil) return false;
+        // Миссию запоминаем ДО обнуления enterTry: боевая сцена может остаться
+        // живой после выхода в город, и тогда модуль по ошибке отправит в неё
+        // BattleStart. Сервер ответит 87 «Stage cleared» — именно этот цикл
+        // забивал журнал.
+        const id = num(mission) || num(state.enterTry && state.enterTry.mission) ||
+            sceneMissionOf(state.battleScene);
+        if (id > 0) state.clearedMission = { mission: id, at: now };
         state.clearedAt = now;
         state.clearedCooldownUntil = now + STALL_ESCAPE_MS;
         state.enterErr = null;
@@ -9804,7 +9798,7 @@ if (__S777.enabled('autoQuest')) {
         // отбрасывала событие, и модуль «не видел» Stage cleared.
         if (looksLikeBattleScene(proc)) state.battleScene = proc;
         const mission = num(info && info.mission);
-        markStageCleared(mission > 0 ? 'SC_StarInfo, миссия ' + mission : 'SC_StarInfo');
+        markStageCleared(mission > 0 ? 'SC_StarInfo, миссия ' + mission : 'SC_StarInfo', mission);
     }
 
     // Снимаем «протухший» признак пройденной стадии. Клиент поднимает FIsPass
@@ -10296,6 +10290,18 @@ if (__S777.enabled('autoQuest')) {
             const city = num(target && target.city) || num(snap && snap.cityId);
             const mission = num(target && target.mission) || num(snap && snap.campId);
             if (!net || packetId == null || !city || !mission) return false;
+            // Новый вход — новый заход: сцена прошлой засчитанной стадии больше
+            // не защищает, а прогресс волн начинаем считать заново.
+            state.clearedMission = null;
+            state.lastWaveAt = 0;
+            // Звезда до входа: если сервер пришлёт ту же звезду, стадия была
+            // уже пройдена (честная зачистка всегда поднимает звезду).
+            try {
+                const starBefore = missionStarOf(g, mission);
+                if (state.enterTry && num(state.enterTry.mission) === mission) {
+                    state.enterTry.starBefore = starBefore;
+                }
+            } catch { /* ignore */ }
             const packet = net.PacketAcquire(packetId);
             if (!packet || !packet.Data) return false;
             packet.Data.writeInt(city);
@@ -10417,7 +10423,7 @@ if (__S777.enabled('autoQuest')) {
         const now = Date.now();
         const rec = state.combat.get(snap.id) || { at: 0, tries: 0, battleAt: 0, layerAt: 0,
             groups: -1, groupsAt: 0, blindSince: 0, startedAt: 0, enterProgress: '',
-            enterAt: 0 };
+            enterAt: 0, stuckAt: 0 };
         const progress = questProgress(snap);
         const scene = sceneOf(g);
         const suffix = progress ? ' (' + progress + ')' : '';
@@ -10436,6 +10442,7 @@ if (__S777.enabled('autoQuest')) {
             rec.emptySince = 0;
             rec.blindSince = 0;
             rec.enterAt = 0;
+            rec.stuckAt = 0;
             addLog('шаг боя ' + questLabel(snap) + suffix + ': сцена ' +
                 (scene || 'неизвестна') + ', CurMissionID ' + curMissionId(g), 'info');
         }
@@ -10534,12 +10541,34 @@ if (__S777.enabled('autoQuest')) {
             // пройденной только когда в слое уже нет монстров (groups === 0;
             // -1 = экземпляр ещё не отдал список групп).
             if (pass && groups === 0) {
-                if (!markStageCleared('сцена пройдена') && !state.clearedAt) {
+                if (!markStageCleared('сцена пройдена', sceneMissionOf(battle)) && !state.clearedAt) {
                     forceReturnToTown(g, 'стадия пройдена');
                 }
                 return;
             }
             if (state.clearedAt) return;
+            // Сцена уже засчитанной стадии. После SC_StarInfo модуль уходит в
+            // город, но живой экземпляр боя может ещё раз показаться на тике:
+            // тогда раньше улетал BattleStart, сервер отвечал 87 «Stage cleared»,
+            // и это повторялось по кругу. Новый вход (sendEnterHurdle) снимает
+            // отметку, поэтому честный повторный заход в ту же стадию работает.
+            if (state.clearedMission && !state.enterTry &&
+                now - state.clearedMission.at < CLEARED_SCENE_MS) {
+                detail('cleared-scene:' + snap.id, 'сцена миссии ' +
+                    stageLabel(g, state.clearedMission.mission) +
+                    ' уже засчитана: бой не начинаю, выхожу в город', 'info', 5000);
+                forceReturnToTown(g, 'стадия уже засчитана');
+                return;
+            }
+            // Сервер уже отказал по этой миссии (87 / 5 звёзд): повторный
+            // BattleStart бессмыслен и даёт тот самый спам «Stage cleared».
+            if (stageDoneRecord(sceneMissionOf(battle))) {
+                detail('stage-done-battle:' + snap.id, '[stage] миссия ' +
+                    sceneMissionOf(battle) + ' уже засчитана сервером: бой не начинаю, ' +
+                    'выхожу в город', 'warn', 600000);
+                forceReturnToTown(g, 'стадия засчитана');
+                return;
+            }
             // Уже попросили выход в город — не спамим пакетом каждый тик.
             if (now - state.escapeAt < ESCAPE_GRACE_MS) return;
             // Сверка с текущим заданием: клиент мог открыть другую миссию
@@ -10569,8 +10598,14 @@ if (__S777.enabled('autoQuest')) {
                     addLog('волна зачищена: осталось групп ' + groups +
                         ' · ' + questLabel(snap) + suffix, 'info');
                 }
+                // Реальный прогресс боя: волна ушла — значит, стадия игралась,
+                // а не была уже пройдена. Нужно для оценки в noteStarInfo.
+                if (rec.groups > 0 && groups >= 0 && groups < rec.groups) {
+                    state.lastWaveAt = now;
+                }
                 rec.groups = groups;
                 rec.groupsAt = now;
+                rec.stuckAt = 0;
                 if (groups > 0) rec.battleAt = 0;
                 // Слой опустел: подтверждение прошлого боя больше не защищает
                 // следующий слой (там снова нужно начинать бой).
@@ -10582,6 +10617,29 @@ if (__S777.enabled('autoQuest')) {
             if (groups > 0) {
                 rec.emptySince = 0;
                 rec.blindSince = 0;
+                // Группы не меняются очень долго: сцена фактически зависла
+                // (чаще всего после залипшей загрузки ресурсов). Один раз
+                // выходим в город и минуту не трогаем миссию — иначе бой
+                // «крутится» вечно, а повторные BattleStart жгут выносливость.
+                if (!rec.stuckAt && rec.groupsAt && now - rec.groupsAt >= FIGHT_STUCK_MS) {
+                    const visible = (typeof document === 'undefined' || !document ||
+                        document.visibilityState !== 'hidden');
+                    if (visible) {
+                        // Сначала пробуем выйти: выход может не пройти, пока
+                        // открыто окно награды, — тогда повторим на следующем тике
+                        // и не запишем «завис» раньше времени.
+                        if (forceReturnToTown(g, 'бой завис')) {
+                            rec.stuckAt = now;
+                            state.fightStuck = {
+                                at: now,
+                                mission: num(state.enterTry && state.enterTry.mission),
+                            };
+                            addLog('бой завис: группы ' + groups + ' не меняются ' +
+                                Math.round((now - rec.groupsAt) / 1000) + ' с — выхожу в город', 'warn');
+                        }
+                        return;
+                    }
+                }
                 // BattleStart уже ушёл сразу после Enter_Hurdle (cfg.fast).
                 // Не дублируем его, пока сцена только-только появилась: второй
                 // пакет на тот же слой — лишний расход выносливости.
@@ -10601,9 +10659,11 @@ if (__S777.enabled('autoQuest')) {
                 // один kill уходило бы больше одной единицы выносливости.
                 if (state.fightAt && now - state.fightAt < FIGHT_GUARD_MS &&
                     (state.fightGroups < 0 || state.fightGroups === groups)) {
-                    detail('fight-run:' + snap.id, '[battle] бой идёт (SC_FightOk ' +
-                        Math.ceil((now - state.fightAt) / 1000) + ' с назад, групп ' + groups +
-                        '): без повторного BattleStart', 'info', 8000);
+                    // Текст без секунд: иначе он меняется каждый тик, дедуп не
+                    // срабатывает и журнал забивается строкой раз в секунду.
+                    // Пульс раз в FIGHT_LOG_MS достаточно, чтобы видеть, что бой идёт.
+                    detail('fight-run:' + snap.id, '[battle] бой идёт (SC_FightOk подтверждён, ' +
+                        'групп ' + groups + '): повторный BattleStart не шлю', 'info', FIGHT_LOG_MS);
                     return;
                 }
                 if (now - rec.battleAt >= BATTLE_RESEND_MS) {
@@ -10707,6 +10767,13 @@ if (__S777.enabled('autoQuest')) {
         // стадию. После отказа входа выдерживаем паузу, а не долбим пакетом.
         if (scene === 'world') {
             const target = stageTargetOf(g, snap);
+            const done = stageDoneOf(g, snap);
+            if (done) {
+                detail('stage-done-wait:' + snap.id, '[stage] миссия ' + target.mission +
+                    ' уже засчитана (Stage cleared): вход не повторяю до Reset или повтора',
+                    'warn', 600000);
+                return;
+            }
             const err = state.enterErr;
             detail('enter:' + snap.id, 'вход в стадию ' + questLabel(snap) + suffix +
                 ': город ' + target.city + ', миссия ' + target.mission +
@@ -10726,6 +10793,16 @@ if (__S777.enabled('autoQuest')) {
                 detail('noscene-wait:' + snap.id, 'миссия ' + target.mission +
                     ' на паузе: боевая сцена не поймана, повтор через ' +
                     Math.ceil((NO_SCENE_BACKOFF_MS - (now - num(ns.at))) / 1000) + ' с',
+                    'warn', 10000);
+                return;
+            }
+            // Бой завис (группы не менялись минутами): миссию на паузу, чтобы
+            // не возвращаться в ту же зависшую сцену сразу после выхода.
+            const fs = state.fightStuck;
+            if (fs && num(fs.mission) === target.mission && now - num(fs.at) < FIGHT_STUCK_BACKOFF_MS) {
+                detail('fightstuck-wait:' + snap.id, 'миссия ' + target.mission +
+                    ' на паузе: бой завис, повтор через ' +
+                    Math.ceil((FIGHT_STUCK_BACKOFF_MS - (now - num(fs.at))) / 1000) + ' с',
                     'warn', 10000);
                 return;
             }
@@ -10906,6 +10983,11 @@ if (__S777.enabled('autoQuest')) {
                 continue;
             }
             const tbp = blockPointOf(g, target.mission);
+            if (spendStageUnavailable(g, target.mission)) {
+                if (diag) diag.push(questLabel(snap) + ' → ' + stageLabel(g, target.mission) +
+                    ' уже засчитана сервером');
+                continue;
+            }
             if (diag) diag.push(questLabel(snap) + ' → ' + stageLabel(g, target.mission) +
                 ' (ур. ' + stageLevelOf(tbp) + ')');
             // Приоритет: задание в работе и kill-задание; при равенстве —
@@ -10945,6 +11027,15 @@ if (__S777.enabled('autoQuest')) {
         return 'CurMissionID';
     }
 
+    // Миссию нельзя открыть повторно: сервер уже засчитал её (Stage cleared)
+    // или у неё максимум звёзд. Серия «Потратить стамину» такую цель обходит,
+    // иначе каждый проход уходил бы в пустой вход.
+    function spendStageUnavailable(g, mission) {
+        const id = num(mission);
+        if (!(id > 0)) return true;
+        return !!stageDoneRecord(id) || missionStarOf(g, id) >= MISSION_MAX_STARS;
+    }
+
     function spendTargetOf(g) {
         // Свежий список заданий: цель может запрашиваться между тиками
         // (кнопка Go, перецеливание серии), а при выключенном мастере это
@@ -10968,13 +11059,17 @@ if (__S777.enabled('autoQuest')) {
         let source = '';
         // 1. Текущая миссия клиента (после синка карты она уже сдвинута вперёд).
         const cur = curMissionId(g);
-        if (cur > 0 && blockPointOf(g, cur)) { mission = cur; source = 'cur'; }
-        else if (cur > 0) diag.push('CurMissionID=' + cur + ' — нет записи BlockPoint');
+        if (cur > 0 && blockPointOf(g, cur) && !spendStageUnavailable(g, cur)) {
+            mission = cur; source = 'cur';
+        } else if (cur > 0 && blockPointOf(g, cur)) {
+            diag.push('CurMissionID=' + cur + ' уже засчитан — беру другую стадию');
+        } else if (cur > 0) diag.push('CurMissionID=' + cur + ' — нет записи BlockPoint');
         // 2. Последняя засчитанная миссия: Nodal ещё пуст, но звёзды уже есть.
         if (!mission) {
             const star = lastClearedMissionOf(g);
-            if (star > 0 && blockPointOf(g, star)) { mission = star; source = 'stars'; }
-            else if (star > 0) diag.push('звезда #' + star + ' — нет записи BlockPoint');
+            if (star > 0 && blockPointOf(g, star) && !spendStageUnavailable(g, star)) {
+                mission = star; source = 'stars';
+            } else if (star > 0) diag.push('звезда #' + star + ' — нет записи BlockPoint');
         }
         // 3. Задания: надёжный путь, когда карта ещё ни разу не открывалась.
         if (!mission) {
@@ -10984,7 +11079,9 @@ if (__S777.enabled('autoQuest')) {
         // 4. Последняя засчитанная в этой сессии.
         if (!mission) {
             const last = num(state.lastStar && state.lastStar.mission);
-            if (last > 0 && blockPointOf(g, last)) { mission = last; source = 'lastStar'; }
+            if (last > 0 && blockPointOf(g, last) && !spendStageUnavailable(g, last)) {
+                mission = last; source = 'lastStar';
+            }
         }
         if (!mission) return { city: 0, mission: 0, source: '', diag };
         // Текущая/последняя стадия может быть выше уровня героя (задание
@@ -11035,18 +11132,27 @@ if (__S777.enabled('autoQuest')) {
     // available — только те, что не выше уровня героя.
     // here — сцена и позиция персонажа: пока он идёт к цели, подпись меняется
     // и таймер «задания не продвигаются» не срабатывает раньше времени.
-    function preQuestScan(level, here) {
+    // g — нужен, чтобы отличить kill-задание на уже зачищенную стадию:
+    // такой бой не начнётся, поэтому задание не считается выполнимым и «Go!»
+    // сразу переходит к трате выносливости.
+    function preQuestScan(g, level, here) {
         let actionable = 0;
         const parts = [];
         for (const snap of state.current || []) {
             if (snap.state === STATE_TASKBACK) actionable++;
-            else if (snap.state === STATE_TASKING && decideQuest(snap) !== 'skip') actionable++;
+            else if (snap.state === STATE_TASKING) {
+                // Задания на уже засчитанных стадиях не отбрасываем: сервер
+                // мог снова открыть стадию (Reset/новая кампания). Решает
+                // реальная попытка входа, а не догадка.
+                const decision = decideQuest(snap);
+                if (decision !== 'skip') actionable++;
+            }
             parts.push('c' + snap.id + ':' + snap.state + ':' + num(snap.killDone) + '/' + num(snap.killTime));
         }
         for (const snap of state.available || []) {
-            const blocked = levelBlocked(snap, level);
-            if (!blocked) actionable++;
-            parts.push('a' + snap.id + ':' + (blocked ? 'x' : snap.state));
+            const lvl = levelBlocked(snap, level);
+            if (!lvl) actionable++;
+            parts.push('a' + snap.id + ':' + (lvl ? 'x' : snap.state));
         }
         if (here) parts.push('@' + here);
         parts.sort();
@@ -11068,7 +11174,7 @@ if (__S777.enabled('autoQuest')) {
     function startSpendWithQuests(g, amount) {
         refreshQuestLists(g);
         const level = charLevelOf(g, null) || state.charLevel;
-        const scan = preQuestScan(level);
+        const scan = preQuestScan(g, level);
         if (scan.actionable > 0) {
             const p = state.spendPre;
             p.active = true;
@@ -11397,6 +11503,15 @@ if (__S777.enabled('autoQuest')) {
         }
 
         if (scene === 'world') {
+            // Стадия уже засчитана (Stage cleared / 5 звёзд): вход не начнёт бой
+            // и только засорит журнал. Пробуем другую доступную стадию; если её
+            // нет — завершаем серию понятной строкой, а не крутим пустую сцену.
+            if (stageDoneRecord(s.mission) ||
+                missionStarOf(g, s.mission) >= MISSION_MAX_STARS) {
+                if (retargetSpend(g)) return;
+                finishSpend(g, 'spend.stageCleared', { stage: stageLabel(g, s.mission) });
+                return;
+            }
             // Ошибки входа и «сцена не поймана» держат паузу, чтобы не
             // крутить вход/выход и не жечь выносливость.
             const err = state.enterErr;
@@ -11445,6 +11560,13 @@ if (__S777.enabled('autoQuest')) {
         }
 
         if (scene === 'battle') {
+            // Оценка уже пройденной стадии (SC_StarInfo сразу после входа, без
+            // боя) пометила миссию: дальше вход бессмысленен. Завершаем серию
+            // без проверки «Monsters Left ? вместо 3» и выходим в город.
+            if (stageDoneRecord(s.mission)) {
+                finishSpend(g, 'spend.stageCleared', { stage: stageLabel(g, s.mission) });
+                return;
+            }
             const battle = state.battleScene;
             let groups = -1, pass = false, rawPass = false, door = false, mission = 0;
             const shown = (o) => !!(o && (o.Visible || o.visible));
@@ -11513,7 +11635,7 @@ if (__S777.enabled('autoQuest')) {
             }
 
             if (pass && groups === 0) {
-                if (markStageCleared('трата стамины: сцена пройдена')) {
+                if (markStageCleared('трата стамины: сцена пройдена', sceneMissionOf(battle))) {
                     countSpendClear(g);
                 }
                 if (!s.active) return;
@@ -11551,6 +11673,23 @@ if (__S777.enabled('autoQuest')) {
                     s.battleAt = 0;
                     s.layerFails = 0;
                     s.layerSince = 0;
+                }
+                // Сцена не меняется очень долго: бой фактически завис (чаще
+                // всего после залипшей загрузки ресурсов). Не ждём вечно —
+                // останавливаем серию с понятной строкой в журнале, чтобы
+                // оставшаяся выносливость не сгорела на мёртвой стадии.
+                if (s.groupsAt && now - s.groupsAt >= FIGHT_STUCK_MS) {
+                    const visible = (typeof document === 'undefined' || !document ||
+                        document.visibilityState !== 'hidden');
+                    if (visible) {
+                        addLog('бой завис: группы ' + groups + ' не меняются ' +
+                            Math.round((now - s.groupsAt) / 1000) + ' с — выхожу в город',
+                            'warn');
+                        state.fightStuck = { at: now, mission: s.mission };
+                        finishSpend(g, 'spend.stopped',
+                            { done: s.done, total: s.total }, 'трата стамины: бой завис');
+                        return;
+                    }
                 }
                 // Бой уже подтверждён сервером и та же волна ещё стоит — новый
                 // BattleStart не нужен: на один kill уходила бы лишняя единица.
@@ -11807,7 +11946,7 @@ if (__S777.enabled('autoQuest')) {
         // обычную серию траты выносливости.
         if (state.spendPre.active) {
             const pre = state.spendPre;
-            const scan = preQuestScan(charLevel, scene + ':' + pos);
+            const scan = preQuestScan(g, charLevel, scene + ':' + pos);
             if (scan.sig !== pre.sig) {
                 pre.sig = scan.sig;
                 pre.sigAt = now;
@@ -11860,6 +11999,8 @@ if (__S777.enabled('autoQuest')) {
         //    Остальные активные — только «мгновенная» сдача, если сервер это
         //    разрешает; иначе их ведёт шаг 3.
         const fightTargets = [];
+        let blockedStageCount = 0;
+        const blockedStageLabels = [];
         for (const snap of state.current) {
             if (snap.state === STATE_TASKBACK) {
                 if (verbose) {
@@ -11874,6 +12015,18 @@ if (__S777.enabled('autoQuest')) {
             if (decision === 'fight') {
                 const target = stageTargetOf(g, snap);
                 const need = killRemaining(snap);
+                // Сервер уже засчитал стадию (Stage cleared / 5 звёзд): вход
+                // не начнёт бой и не сдвинет kill-цель. Ведём следующее боевое
+                // задание, а в журнал пишем одну сводку на все такие задания.
+                // Это не «выбрасывание» заданий: они остаются в списке и
+                // повторяются после Reset или истечения паузы.
+                if (stageDoneOf(g, snap)) {
+                    blockedStageCount++;
+                    if (blockedStageLabels.length < 3) {
+                        blockedStageLabels.push(stageLabel(g, target.mission));
+                    }
+                    continue;
+                }
                 if (verbose) {
                     detail('dec:' + snap.id, '[quest] ' + questLabel(snap) +
                         ': state=' + snap.state + ' event=' + snap.eventType +
@@ -11906,6 +12059,16 @@ if (__S777.enabled('autoQuest')) {
                     ' complete=' + (canComplete ? '1' : '0') +
                     ' mode=' + (cfg.instant ? 'instant' : 'walk'), 'warn', 20000);
             }
+        }
+
+        // Сводка по недоступным боевым заданиям: одна строка вместо сотни
+        // одинаковых «Stage cleared» в журнале. Задания не выбрасываются —
+        // вернёмся к ним после Reset или повторной попытки.
+        if (blockedStageCount > 0) {
+            detail('stage-done-all', '[quest] стадий недоступно (Stage cleared / 5 звёзд): ' +
+                blockedStageCount +
+                (blockedStageLabels.length ? ' (' + blockedStageLabels.join(', ') + ')' : '') +
+                ' — обхожу до повторной попытки', 'warn', 3600000);
         }
 
         // 1a. Бой по kill-заданию. Ведём только его, чтобы не перебивать
@@ -12049,35 +12212,82 @@ if (__S777.enabled('autoQuest')) {
         return panelHostCache;
     }
 
-    // Заставка «Learning new ninjutsu......»: игровой лоадер #nwl (чёрный экран
-    // с прогрессом 10.0%) и обложка сайта #gload (картинка + .gl-fading/.gl-tip).
-    // После захвата игры лоадер иногда не получает команду «done» и остаётся
-    // поверх карты/боя. Прячем целиком, но оставляем видимыми сообщения об
-    // ошибке загрузки: у лоадера это .nwl-problem, у обложки — #glmsg с Reload.
-    // :has не поддерживается древними браузерами — там просто останется скрыто.
+    // Заставка «Learning new ninjutsu......»: DOM-лоадер игры #nwl (чёрный
+    // экран с полосой прогресса) и обложка сайта #gload вокруг iframe.
+    // После старта игры лоадер иногда не получает команду «done» и остаётся
+    // поверх карты/боя. Прячем оба элемента классом `aq-game-live` на <html>:
+    // класс ставится, когда игра действительно захвачена, и переживает
+    // пересоздание лоадера (переподключение, повторная загрузка сцены).
+    // Ошибки загрузки остаются видимыми: .nwl-problem у лоадера, #glmsg
+    // (с кнопкой Reload) у обложки. :has в древних браузерах не работает —
+    // там ошибка просто останется скрытой вместе с лоадером.
     const OVERLAY_CSS =
-        '#nwl{display:none!important;visibility:hidden!important;}' +
-        '#nwl:has(.nwl-problem:not([hidden])){display:block!important;visibility:visible!important;}' +
-        '#gload{display:none!important;visibility:hidden!important;}' +
-        '#gload:has(.gl-msg:not([hidden])){display:block!important;visibility:visible!important;}';
-    const overlayDocs = new Set();
-    function installOverlayHider() {
-        const apply = (doc) => {
-            if (!doc) return;
-            try {
-                if (!doc.documentElement) return;
-                // Проверяем сам элемент, а не только Set: страница может
-                // пересоздать <head>/<body>, и стиль нужно вернуть.
-                if (doc.getElementById('aq-overlay-hide')) return;
-                const style = doc.createElement('style');
-                style.id = 'aq-overlay-hide';
-                style.textContent = OVERLAY_CSS;
-                (doc.head || doc.documentElement).appendChild(style);
-                overlayDocs.add(doc);
-            } catch { /* cross-origin */ }
-        };
-        apply(document);
-        try { apply(panelHost().doc); } catch { /* ignore */ }
+        'html.aq-game-live #nwl{display:none!important;visibility:hidden!important;}' +
+        'html.aq-game-live #nwl:has(.nwl-problem:not([hidden])){display:block!important;visibility:visible!important;}' +
+        'html.aq-game-live #gload{display:none!important;visibility:hidden!important;}' +
+        'html.aq-game-live #gload:has(.gl-msg:not([hidden])){display:block!important;visibility:visible!important;}';
+
+    // Стиль ставим сразу, ещё до появления namespace игры: у залипшего лоадера
+    // namespace уже есть, а раньше CSS инжектился только из tick() после
+    // localGame(), поэтому при «свежей» загрузке его не было вовсе. Страница
+    // может пересоздать <head> — поэтому проверяем сам элемент, а не флаг.
+    function ensureOverlayStyle() {
+        try {
+            const doc = typeof document !== 'undefined' ? document : null;
+            if (!doc || !doc.documentElement) return false;
+            if (doc.getElementById('aq-overlay-hide')) return true;
+            const style = doc.createElement('style');
+            style.id = 'aq-overlay-hide';
+            style.textContent = OVERLAY_CSS;
+            (doc.head || doc.documentElement).appendChild(style);
+            return true;
+        } catch { return false; }
+    }
+
+    // Игра запущена — заставку можно убирать. Класс на <html> надёжнее
+    // inline-стиля: лоадер сам выставляет свои стили, а класс никто не трогает.
+    function markGameLive(label) {
+        try {
+            const root = typeof document !== 'undefined' && document && document.documentElement;
+            if (!root || root.classList.contains('aq-game-live')) return false;
+            root.classList.add('aq-game-live');
+            if (label) addLog(label, 'info');
+            return true;
+        } catch { return false; }
+    }
+
+    let overlayProbeAt = 0;
+    // Вызывается из tick() в каждом окне, ДО проверки localGame(): в игровом
+    // iframe ставит класс по живому namespace, в родителе — когда игра уже
+    // работает в дочернем (same-origin) iframe, чтобы обложка #gload не висела
+    // поверх боя. В родителе обход frames не бесплатный — не чаще раза в 1.5 с.
+    function maintainOverlays(own) {
+        ensureOverlayStyle();
+        if (own) {
+            markGameLive('игра запущена: заставка загрузки скрыта');
+            return;
+        }
+        const doc = (typeof document !== 'undefined' && document) ? document : null;
+        const root = doc && doc.documentElement;
+        if (!root || root.classList.contains('aq-game-live')) return;
+        const now = Date.now();
+        if (now - overlayProbeAt < 1500) return;
+        overlayProbeAt = now;
+        try {
+            if (!doc.getElementById('gload')) return;
+            if (getGameDeep()) markGameLive('');
+        } catch { /* ignore */ }
+    }
+
+    // Совместимое имя для API/тестов: поставить стиль и, если игра уже есть,
+    // сразу убрать заставку.
+    function installOverlayHider(own) {
+        ensureOverlayStyle();
+        let game = own;
+        if (game === undefined) {
+            try { game = localGame(); } catch { game = null; }
+        }
+        if (game) markGameLive('игра запущена: заставка загрузки скрыта');
     }
 
     function isGameFrame() {
@@ -12781,10 +12991,10 @@ if (__S777.enabled('autoQuest')) {
             // крутился бы второй экземпляр автоматики и слал пакеты дважды.
             // Поэтому работаем только в окне, которое само владеет игрой.
             const own = localGame();
+            maintainOverlays(own);
             if (!own) return;
             const now = Date.now();
             const g = own;
-            installOverlayHider();
             ensurePatched(g);
             if (!panel && typeof document !== 'undefined' && now - lastFrameCheck >= 500) {
                 lastFrameCheck = now;
@@ -12833,6 +13043,10 @@ if (__S777.enabled('autoQuest')) {
 
     if (typeof document !== 'undefined' && document) {
         try {
+            // Заставку загрузки прячем классом, но сам стиль нужен как можно
+            // раньше: лоадер #nwl создаётся сразу после <head>, не дожидаясь
+            // первого тика (в родителе так же прячется обложка #gload).
+            ensureOverlayStyle();
             if (document.readyState === 'loading') {
                 document.addEventListener('DOMContentLoaded', () => { tick(); }, { once: true });
             } else {
@@ -12884,6 +13098,8 @@ if (__S777.enabled('autoQuest')) {
         sendEnterWorldMap,
         sendEnterHurdle,
         stageTargetOf,
+        stageDoneOf,
+        clearStageDone,
         missionMismatch,
         sceneMissionOf,
         readStarInfo,
@@ -12909,12 +13125,10 @@ if (__S777.enabled('autoQuest')) {
         stopOnDefeat,
         autoPickReward,
         rewardBusy,
-        rewardKnown,
-        bestRewardIndex,
+        randomRewardIndex,
         pickRewardCard,
         hideRewardWindow,
         rewardWindowOf,
-        noteChestReveal,
         onAnyPacket,
         noteEnterHurdle,
         patchLobby,
