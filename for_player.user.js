@@ -5767,6 +5767,12 @@ if (__S777.enabled('janken')) {
 
     function handlePacket(dir, id, data) {
         if (dir === 'IN') {
+            if (id === PACKETID_SC_ENTER_TAVERN && cfg.fastSearch) {
+                // Вход в таверну: игра проигрывает «поиск оппонентов» ещё до
+                // появления списка залов. Открываем широкое окно прокрутки,
+                // чтобы анимация не задерживала показ таверны.
+                state.searchUntil = Date.now() + 6000;
+            }
             if (id === PACKETID_SC_TAVERN_MORA || id === PACKETID_SC_ENTER_TAVERN) onMoraList(data);
             else if (id === PACKETID_SC_TAVERN_NORMAL_MORA) onMoraResult(data);
         }
@@ -6120,9 +6126,32 @@ if (__S777.enabled('janken')) {
         return now < state.listRevealUntil || now < state.moraRevealUntil || now < state.searchUntil;
     }
 
+    // Окно «оппоненты ищутся»: список залов ещё не показан. Здесь имя
+    // анимации неизвестно, поэтому можно прокручивать любые клипы (кроме рук).
+    // Флаги state обновляет tick, поэтому проверка дешёвая: этот код
+    // вызывается на каждый gotoAndPlay в игре.
+    function searchWindow() {
+        if (!cfg.fastSearch) return false;
+        if (Date.now() >= state.searchUntil) return false;
+        if (state.wasVisible || state.listWasVisible) return false;
+        return true;
+    }
+
+    // Таверна «жива», пока идёт забег, висит её список залов или только что
+    // был клик по залу. Вне таверны чужие анимации (лобби, бой) не трогаем,
+    // даже если имя случайно совпало с «тавернским».
+    function inTavernContext() {
+        if (state.active || state.wasVisible || state.pendingResult) return true;
+        if (state.listWasVisible || state.heroListShown) return true;
+        return state.sessionAt > 0 && Date.now() - state.sessionAt < 30000;
+    }
+
     function shouldFastFinishClip(name) {
         if (MORA_ANIM_NAMES.indexOf(name) >= 0) return !!cfg.fastAnim;
-        return !!cfg.fastSearch && isSkippableAnimName(name);
+        if (!cfg.fastSearch) return false;
+        // В окне поиска имя анимации неизвестно — берём любые клипы, кроме рук.
+        if (searchWindow()) return isAnySkippableAnimName(name);
+        return inTavernContext() && isSkippableAnimName(name);
     }
 
     function clipScriptFrames(f) {
@@ -6267,7 +6296,7 @@ if (__S777.enabled('janken')) {
             try { proto.__jnkInstantAnim = true; } catch { /* ignore */ }
             clipProtosHooked.add(proto);
             clipHookInstalls += 1;
-            log('clip hooks installed: анимации джянкена 0 мс');
+            log('clip hooks installed: анимации джянкена и поиска 0 мс');
             return proto;
         } catch { return null; }
     }
@@ -6315,7 +6344,7 @@ if (__S777.enabled('janken')) {
             if (!state.listWasVisible) state.listRevealUntil = now + 2600;
             state.listWasVisible = true;
         } else {
-            if (state.listWasVisible && !moraVis && cfg.autoStart) state.searchUntil = now + 5000;
+            if (state.listWasVisible && !moraVis) state.searchUntil = now + 5000;
             state.listWasVisible = false;
         }
     }
@@ -6326,7 +6355,8 @@ if (__S777.enabled('janken')) {
     function skipTavernClips() {
         if (!cfg.fastSearch) return;
         const now = Date.now();
-        const broad = tavernAnimWindow();
+        const broad = searchWindow();
+        if (!broad && !tavernAnimWindow() && !inTavernContext()) return;
         if (now - state.skipTavernAt < (broad ? 60 : 300)) return;
         state.skipTavernAt = now;
         const map = indexFor();
@@ -7123,8 +7153,9 @@ if (__S777.enabled('janken')) {
             if (cfg.fastSearch) updateTavernWindows(vis);
             retryTimerHook();
             // Хук ставим заранее, ещё на списке героев (mc_MornBtn_0), чтобы
-            // первая же анимация после клика уже была мгновенной.
-            if (cfg.fastAnim) ensureMoraClipHook();
+            // первая же анимация после клика уже была мгновенной. Он нужен и
+            // «Мгновенному поиску»: иначе клипы гаснут только раз в тик.
+            if (cfg.fastAnim || cfg.fastSearch) ensureMoraClipHook();
             tryAutoStart();
             tryAutoClick();
             skipMoraClips();
@@ -7202,7 +7233,7 @@ if (__S777.enabled('janken')) {
                 isMoraVisible, moraInputEnabled, chooseHand,
                 SOULS, soulById, setSoul,
                 shouldSpeedUpMoraReturn, fastForwardClip, clipScriptFrames, skipMoraClips,
-                tavernAnimWindow, skipTavernClips, updateTavernWindows, isSkippableAnimName,
+                tavernAnimWindow, searchWindow, inTavernContext, skipTavernClips, updateTavernWindows, isSkippableAnimName,
                 CipherSession, splitPackets, readU32BE,
                 setRenderer: (r) => { state.renderer = r || null; state.canvas = (r && r.canvas) || null; state.idx = null; state.idxStage = null; },
             };
