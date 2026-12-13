@@ -2405,6 +2405,36 @@ if (__S777.enabled('battleSkip')) {
         return done;
     }
 
+    // Стадия боя инициализирована, когда клиент уже создал `TBattleStage`
+    // (это делает `StartBattle` внутри `LoadResourcesEnd`). До этого момента
+    // сцена ещё грузится.
+    function battleStageReady(handle) {
+        try {
+            return !!(handle && handle.FBattleStages && handle.FBattleStages.length);
+        } catch { return true; }
+    }
+
+    // Пауза авто-скипа нужна только для самого первого авто-квестового боя
+    // за сессию: ждём, пока игра прогрузит боевую сцену со стадией
+    // («Monsters Left: 3»). Дальше ресурсы боя в кэше, и любые бои — и
+    // авто-квестовые, и все остальные — скипаются как раньше, без ожиданий.
+    function questGateBlocks(handle) {
+        try {
+            if (!state.bsQuestGate || state.bsSceneSeen) return false;
+            // Бой так и не начался (пакет отклонён) — пауза не должна висеть.
+            if (Date.now() - num(state.bsQuestGate) > 15000) {
+                state.bsQuestGate = 0;
+                return false;
+            }
+            if (battleStageReady(handle)) {
+                state.bsSceneSeen = true;
+                state.bsQuestGate = 0;
+                return false;
+            }
+            return true;
+        } catch { return false; }
+    }
+
     function scheduleSkip(handle) {
         if (!handle) return;
         try { if (autoTimer) clearTimeout(autoTimer); } catch { /* ignore */ }
@@ -2412,6 +2442,9 @@ if (__S777.enabled('battleSkip')) {
             autoTimer = 0;
             try {
                 if (!handle.FBattleStages || !handle.FBattleStages.length) return;
+                // Сцена ещё грузится (первый авто-квестовый бой) — не скипаем,
+                // таймер переставит `LoadResourcesEnd`, когда сцена появится.
+                if (questGateBlocks(handle)) return;
                 handle.ButtonSkipOnClick(null);
                 addLog(t('log.autoSkipped'));
                 refreshStatus();
@@ -2561,6 +2594,12 @@ if (__S777.enabled('battleSkip')) {
                     try {
                         state.handle = this;
                         state.enterType = num(this.FEnterType);
+                        // Сцена боя загружена (в этот момент клиент вызывает
+                        // `StartBattle` и рисует «Monsters Left»). Впервые за
+                        // сессию это снимает паузу авто-скипа: дальше ресурсы
+                        // боя уже в кэше, и скипать можно сразу.
+                        state.bsSceneSeen = true;
+                        state.bsQuestGate = 0;
                         // Новый бой: старая запись о результате больше не нужна,
                         // чтобы OnEndBattle не принял её за текущий бой.
                         try { if (!this.FknowRezult) state.battle = null; } catch { /* ignore */ }
@@ -2594,6 +2633,10 @@ if (__S777.enabled('battleSkip')) {
                     state.handle = this;
                     try {
                         if (cfg.autoSkip && (!this.FIsReplay || cfg.skipReplays)) {
+                            // Пауза только для первого авто-квестового боя
+                            // сессии: пока не загрузилась сцена со стадией.
+                            // Все остальные бои скипаются сразу, как раньше.
+                            if (questGateBlocks(this)) return false;
                             state.lastSkip = { at: Date.now(), handle: this, auto: true };
                             return true;
                         }
@@ -2619,6 +2662,12 @@ if (__S777.enabled('battleSkip')) {
                     }
                     state.inResult = false;
                     try { logBattleResult(this); } catch (err) { log('battle log', err); }
+                    // Результат уже есть, но клиент не завершил бой (стадия не
+                    // была готова в момент проверки) — страхуемся таймером,
+                    // чтобы авто-скип сработал сразу после появления стадии.
+                    try {
+                        if (cfg.autoSkip && this.FBattleStages && this.FBattleStages.length) scheduleSkip(this);
+                    } catch (err) { log('auto skip', err); }
                     return out;
                 });
             }
@@ -7657,7 +7706,7 @@ if (__S777.enabled('autoQuest')) {
 
     const LOG_PREFIX = '[auto-quest]';
     const CFG_KEY = 'aq_cfg_v1';
-    const MODULE_VERSION = '1.10.25';
+    const MODULE_VERSION = '1.10.32';
     // Уровни журнала: в панели каждая строка окрашена, в консоли — префикс.
     const LOG_LEVELS = { info: '·', action: '▶', ok: '✓', warn: '!', err: '✕' };
     const LOG_LIMIT = 200;       // сколько строк хранить
@@ -7738,6 +7787,7 @@ if (__S777.enabled('autoQuest')) {
             'status.idle': 'Idle',
             'status.waitingGame': 'Waiting for game',
             'status.waitingChar': 'Waiting for character',
+            'status.waitingData': 'Loading game resources',
             'status.paused': 'Paused',
             'status.running': 'Running',
             'status.spending': 'Spending Vitality',
@@ -7853,6 +7903,7 @@ if (__S777.enabled('autoQuest')) {
             'status.idle': 'ожидание',
             'status.waitingGame': 'ожидание игры',
             'status.waitingChar': 'ожидание персонажа',
+            'status.waitingData': 'загрузка ресурсов игры',
             'status.paused': 'пауза',
             'status.running': 'работает',
             'status.spending': 'трата стамины',
@@ -7997,7 +8048,7 @@ if (__S777.enabled('autoQuest')) {
         [/^повторный Stage cleared \(миссия (\d+)\): выхожу в город$/, 'repeated Stage cleared (mission $1): returning to town'],
         [/^стадия (.+?) уже засчитана сервером \(Stage cleared\): бой не начнётся — вернусь к ней позже или после Reset$/, 'stage $1 is already counted by the server (Stage cleared): no battle will start — I will return to it later or after a Reset'],
         [/^стадия (.+?) уже засчитана \(Stage cleared, код 87\): бой не начать — вернусь позже или после Reset$/, 'stage $1 is already counted (Stage cleared, code 87): cannot start a battle — I will return later or after a Reset'],
-        [/^\[quest\] стадий недоступно \(Stage cleared \/ 5 звёзд\): (\d+)( \((.+)\))? — обхожу до повторной попытки$/, '[quest] stages unavailable (Stage cleared / 5 stars): $1$2 — skipped until the next attempt'],
+        [/^\[quest\] стадий недоступно \(Stage cleared\): (\d+)( \((.+)\))? — обхожу до повторной попытки$/, '[quest] stages unavailable (Stage cleared): $1$2 — skipped until the next attempt'],
         [/^\[stage\] миссия (\d+) уже засчитана \(Stage cleared\): вход не повторяю до Reset или повтора$/, '[stage] mission $1 is already counted (Stage cleared): not entering again until a Reset or retry'],
         [/^\[stage\] миссия (\d+) уже засчитана сервером: бой не начинаю, выхожу в город$/, '[stage] mission $1 is already counted by the server: not starting a battle, returning to town'],
         [/^сцена миссии (.+) уже засчитана: бой не начинаю, выхожу в город$/, 'scene of mission $1 is already counted: not starting a battle, returning to town'],
@@ -8034,6 +8085,10 @@ if (__S777.enabled('autoQuest')) {
         [/^стадия не та: (.+) — выхожу в город и перецеливаюсь на текущее задание$/, 'wrong stage: $1 — exiting to town and retargeting to the current quest'],
         [/^волна зачищена: осталось групп (\d+) · (.+)$/, 'wave cleared: groups left $1 · $2'],
         [/^\[battle\] BattleStart уже отправлен при входе \(миссия (\d+)\): жду бой без дубля, групп (\d+)$/, '[battle] BattleStart already sent on entry (mission $1): waiting for the battle without a duplicate, groups $2'],
+        [/^\[stage\] жду загрузку карты мира: миссия (\d+)$/, '[stage] waiting for the world map to load: mission $1'],
+        [/^\[battle\] жду загрузку боевой сцены: групп (-?\d+)$/, '[battle] waiting for the battle scene to load: groups $1'],
+        [/^\[spend\] жду загрузку карты мира$/, '[spend] waiting for the world map to load'],
+        [/^\[spend\] жду загрузку боевой сцены$/, '[spend] waiting for the battle scene to load'],
         [/^\[battle\] бой идёт \(SC_FightOk подтверждён, групп (\d+)\): повторный BattleStart не шлю$/, '[battle] battle in progress (SC_FightOk confirmed, groups $1): not sending another BattleStart'],
         [/^\[battle\] старт боя: (.+?) · групп в слое (\d+) · выносливость (.+)$/, '[battle] battle start: $1 · groups in layer $2 · Vitality $3'],
         [/^\[battle\] повтор BattleStart \(бой не подтверждён\): групп (\d+), выносливость (.+)$/, '[battle] BattleStart retry (battle not confirmed): groups $1, Vitality $2'],
@@ -8104,6 +8159,7 @@ if (__S777.enabled('autoQuest')) {
         [/^вести: (.+)$/, 'leading: $1'],
         [/^нет игры$/, 'no game'],
         [/^модуль (.+?) запущен, автоматика (ВКЛ|ВЫКЛ)$/, 'module $1 started, automation $2'],
+        [/^ресурсы игры загружены — начинаю работу$/, 'game resources loaded — starting work'],
     ];
 
     // Частые фрагменты внутри строк: значения why/source/verb, подписи
@@ -8433,10 +8489,12 @@ if (__S777.enabled('autoQuest')) {
     const FAST_ENTRY_GUARD_MS = 3000; // после быстрого входа не дублируем BattleStart, пока грузится сцена
     const SPEND_REQUIRED_GROUPS = 3; // «Потратить стамину»: на входе должно быть ровно 3 группы
     const NO_SCENE_BACKOFF_MS = 60000; // не входим в ту же стадию без живой сцены минуту
+    const WORLD_SETTLE_MS = 1500;    // после входа на карту ждём её данные и отрисовку
+    const BATTLE_SETTLE_MS = 800;    // после появления боевой сцены ждём монстров/дверь
+    const WORLD_READY_TIMEOUT_MS = 20000; // карта так и не прислала данные — не висим
     const STAGE_DONE_MS = 3600000;   // «Stage cleared»: стадию не трогаем (снимает Reset/перезапуск)
     const ENTER_ASSESS_MS = 8000;    // SC_StarInfo в это время после входа = оценка уже зачищенной стадии
     const CLEARED_SCENE_MS = 15000;  // сцену засчитанной стадии не воюем (сервер ответит «Stage cleared»)
-    const MISSION_MAX_STARS = 5;     // TNodalMission.MAX_STAR: полностью пройденная стадия
     const SPEND_TICK_MS = 300;       // ускоренный цикл на время серии «Потратить стамину»
     const SPEND_COMBAT_MS = 400;     // ускоренный шаг цепочки город → карта → вход в серии
     // Сколько ждать прогресса заданий перед тем, как перейти к трате
@@ -8493,6 +8551,13 @@ if (__S777.enabled('autoQuest')) {
         availableCount: 0,
         currentCount: 0,
         hasData: false,
+        resourcesReady: false, // первичная прогрузка ресурсов игры завершена (гейт первого действия)
+        bootSince: 0,         // когда впервые дошли до гейта ресурсов
+        loadSince: 0,         // когда началась текущая подгрузка ресурсов (вход в бой и т.п.)
+        sceneSeen: '',        // последняя замеченная сцена (для паузы после перехода)
+        sceneAt: 0,           // когда сцена сменилась на sceneSeen
+        bsSceneSeen: false,   // первая боевая сцена сессии загружена (гейт авто-скипа)
+        bsQuestGate: 0,       // когда авто-квесты отправили BattleStart (ждать сцену)
         charLevel: 0,         // уровень главного героя для подсветки доступных заданий
         pending: new Map(),   // ключ "a:<id>" / "c:<id>" -> { at, stage, fail, tries }
         combat: new Map(),    // id kill-задания -> { at, tries } (боевая навигация)
@@ -9731,22 +9796,15 @@ if (__S777.enabled('autoQuest')) {
     // Стадия, в которую модуль собирается войти по заданию. Цель подрезается
     // до CurMissionID так же, как в stageTargetOf: именно эта миссия и будет
     // открыта, поэтому проверяем её, а не campId задания.
-    // Почему стадию задания не трогаем. Пропускаем только то, на что сервер
-    // УЖЕ ответил отказом («Stage cleared» / мгновенный SC_StarInfo), и
-    // стадии с максимумом звёзд (5) — их сервер повторно не пускает. Города и
-    // кампании здесь не проверяем: старые стадии часто ещё боевые, и задания
-    // на них надо выполнять (иначе модуль зря пропускал бы всю цепочку).
+    // Пропускаем стадию только тогда, когда сервер УЖЕ ответил по ней отказом
+    // («Stage cleared» код 87 или мгновенный SC_StarInfo без волны). Оценку по
+    // звёздам не делаем: полностью пройденную стадию часто можно перепройти
+    // ради kill-заданий, а догадка «5 звёзд = недоступно» ошибочно резала всю
+    // цепочку текущих заданий. Пусть решает реальная попытка входа.
     function stageDoneOf(g, snap) {
         const target = stageTargetOf(g, snap);
         if (!target || !(target.mission > 0)) return null;
-        const rec = stageDoneRecord(target.mission);
-        if (rec) return rec;
-        // 5 звёзд — максимум для стадии (TNodalMission.MAX_STAR=5). Полностью
-        // пройденную стадию сервер не пускает повторно: отвечает «Stage cleared».
-        if (missionStarOf(g, target.mission) >= MISSION_MAX_STARS) {
-            return { at: Date.now(), reason: 'миссия пройдена на 5 звёзд' };
-        }
-        return null;
+        return stageDoneRecord(target.mission);
     }
 
     // Ручной Reset города (SC_ResetFB) снова делает стадии боевыми — снимаем
@@ -10205,6 +10263,10 @@ if (__S777.enabled('autoQuest')) {
             if (!packet || !packet.Data) return false;
             packet.Data.writeShort(num(index, 0));
             net.Transceiver.PacketTransmit(packet);
+            // Бой запущен авто-квестами: самый первый такой бой за сессию
+            // подождёт загрузку боевой сцены. Все прочие бои (и все следующие)
+            // авто-скип пропускает сразу, как раньше.
+            state.bsQuestGate = Date.now();
             return true;
         } catch (err) { log('battle start', err); return false; }
     }
@@ -10560,7 +10622,7 @@ if (__S777.enabled('autoQuest')) {
                 forceReturnToTown(g, 'стадия уже засчитана');
                 return;
             }
-            // Сервер уже отказал по этой миссии (87 / 5 звёзд): повторный
+            // Сервер уже отказал по этой миссии (код 87 «Stage cleared»): повторный
             // BattleStart бессмыслен и даёт тот самый спам «Stage cleared».
             if (stageDoneRecord(sceneMissionOf(battle))) {
                 detail('stage-done-battle:' + snap.id, '[stage] миссия ' +
@@ -10664,6 +10726,16 @@ if (__S777.enabled('autoQuest')) {
                     // Пульс раз в FIGHT_LOG_MS достаточно, чтобы видеть, что бой идёт.
                     detail('fight-run:' + snap.id, '[battle] бой идёт (SC_FightOk подтверждён, ' +
                         'групп ' + groups + '): повторный BattleStart не шлю', 'info', FIGHT_LOG_MS);
+                    return;
+                }
+                // Боевая сцена только что появилась: ждём, пока игра
+                // дорисует монстров/дверь и завершит подгрузку ресурсов,
+                // затем шлём BattleStart. Иначе сервер отвечает раньше, чем
+                // сцена готова, и авто-скип схлопывает бой поверх загрузки.
+                if (!sceneSettled(g, scene, now)) {
+                    detail('battle-load-wait:' + snap.id,
+                        '[battle] жду загрузку боевой сцены: групп ' + groups,
+                        'info', 4000);
                     return;
                 }
                 if (now - rec.battleAt >= BATTLE_RESEND_MS) {
@@ -10774,6 +10846,15 @@ if (__S777.enabled('autoQuest')) {
                     'warn', 600000);
                 return;
             }
+            // Карта мира после CS_Enter_WorldMap ещё грузит данные (SC_WorldMapInfo)
+            // и строит сцену. Вход в стадию до готовности карты — это рывок
+            // «карта → бой» за доли секунды, из-за которого сцена не успевает
+            // прогрузиться. Ждём, как игрок: карта открылась — тогда входим.
+            if (!sceneSettled(g, scene, now)) {
+                detail('map-wait:' + snap.id, '[stage] жду загрузку карты мира: миссия ' +
+                    target.mission, 'info', 4000);
+                return;
+            }
             const err = state.enterErr;
             detail('enter:' + snap.id, 'вход в стадию ' + questLabel(snap) + suffix +
                 ': город ' + target.city + ', миссия ' + target.mission +
@@ -10817,30 +10898,22 @@ if (__S777.enabled('autoQuest')) {
                     target.mission + '): жду смену сцены без повторов', 'info', 4000);
                 return;
             }
-            const pbPrev = state.pendingBattle;
-            const pbRecent = !!(pbPrev && pbPrev.mission === target.mission &&
-                now - pbPrev.at < FAST_ENTRY_GUARD_MS);
             state.enterTry = { city: target.city, mission: target.mission, clamped: target.clamped, at: now };
             if (sendEnterHurdle(g, snap, target)) {
                 rec.enterAt = now;
                 // Новая стадия — старый экземпляр боевой сцены больше не наш.
                 state.battleScene = null;
-                const started = !target.clamped && cfg.fast !== false && !state.enterErr &&
-                    !pbRecent && sendBattleStart(g, 0);
-                if (started) {
-                    state.stats.battles++;
-                    // Запоминаем «бой уже отправлен при входе»: боевая сцена
-                    // появится следующим тиком, и driveCombat не должен слать
-                    // второй BattleStart на тот же слой.
-                    state.pendingBattle = { mission: target.mission, at: now, groups: -1 };
-                } else if (!pbRecent) {
-                    state.pendingBattle = null;
-                }
+                // BattleStart сразу после Enter_Hurdle не шлём: боевая сцена
+                // должна сначала прогрузиться. Иначе сервер отвечает раньше,
+                // чем сцена готова, и авто-скип схлопывает бой поверх экрана
+                // загрузки. Старт отправит ветка scene === 'battle', когда
+                // появятся группы монстров.
+                state.pendingBattle = null;
                 // Для проверки «бой идёт, хоть сцену и не поймали».
                 rec.enterProgress = progress;
-                rec.startedAt = started ? now : 0;
+                rec.startedAt = 0;
                 rec.blindSince = 0;
-                addLog((started ? '[battle] вход в бой (пакет): ' : '[stage] вход в стадию (пакет): ') +
+                addLog('[stage] вход в стадию (пакет): ' +
                     (target.clamped ? 'предстадия ' + target.mission + ' → ' : '') +
                     questLabel(snap) + suffix +
                     ' · город ' + target.city + ', миссия ' + target.mission +
@@ -11027,13 +11100,13 @@ if (__S777.enabled('autoQuest')) {
         return 'CurMissionID';
     }
 
-    // Миссию нельзя открыть повторно: сервер уже засчитал её (Stage cleared)
-    // или у неё максимум звёзд. Серия «Потратить стамину» такую цель обходит,
-    // иначе каждый проход уходил бы в пустой вход.
+    // Миссию нельзя открыть повторно: сервер уже засчитал её (Stage cleared).
+    // Серия «Потратить стамину» такую цель обходит, иначе каждый проход уходил
+    // бы в пустой вход. По звёздам не судим — только по факту отказа сервера.
     function spendStageUnavailable(g, mission) {
         const id = num(mission);
         if (!(id > 0)) return true;
-        return !!stageDoneRecord(id) || missionStarOf(g, id) >= MISSION_MAX_STARS;
+        return !!stageDoneRecord(id);
     }
 
     function spendTargetOf(g) {
@@ -11503,13 +11576,19 @@ if (__S777.enabled('autoQuest')) {
         }
 
         if (scene === 'world') {
-            // Стадия уже засчитана (Stage cleared / 5 звёзд): вход не начнёт бой
+            // Стадия уже засчитана сервером (Stage cleared): вход не начнёт бой
             // и только засорит журнал. Пробуем другую доступную стадию; если её
             // нет — завершаем серию понятной строкой, а не крутим пустую сцену.
-            if (stageDoneRecord(s.mission) ||
-                missionStarOf(g, s.mission) >= MISSION_MAX_STARS) {
+            if (stageDoneRecord(s.mission)) {
                 if (retargetSpend(g)) return;
                 finishSpend(g, 'spend.stageCleared', { stage: stageLabel(g, s.mission) });
+                return;
+            }
+            // Карта мира после входа ещё получает данные и строит сцену.
+            // Вход в стадию до готовности карты даёт рывок «карта → бой»,
+            // при котором сцена не успевает прогрузиться.
+            if (!sceneSettled(g, scene, now)) {
+                detail('spend-map-wait', '[spend] жду загрузку карты мира', 'info', 5000);
                 return;
             }
             // Ошибки входа и «сцена не поймана» держат паузу, чтобы не
@@ -11565,6 +11644,13 @@ if (__S777.enabled('autoQuest')) {
             // без проверки «Monsters Left ? вместо 3» и выходим в город.
             if (stageDoneRecord(s.mission)) {
                 finishSpend(g, 'spend.stageCleared', { stage: stageLabel(g, s.mission) });
+                return;
+            }
+            // Боевая сцена только что появилась: ждём загрузки ресурсов и
+            // отрисовки монстров. Иначе «Monsters Left» читается раньше,
+            // чем сцена готова, и серия ошибочно считает вход плохим.
+            if (!sceneSettled(g, scene, now)) {
+                detail('spend-battle-wait', '[spend] жду загрузку боевой сцены', 'info', 5000);
                 return;
             }
             const battle = state.battleScene;
@@ -11854,6 +11940,57 @@ if (__S777.enabled('autoQuest')) {
         }
     }
 
+    // Идёт загрузка первичных ресурсов игры (стартовая, вход в боевую сцену и
+    // т.п.). Клиент считает их через SResourcesCore.PrimaryCount: пока он больше
+    // нуля, на экране висит «Loading Game Resources» и сцена ещё не готова.
+    // TProcessorLoading и TProcessorBattleLoading завершаются ровно тогда, когда
+    // PrimaryCount обнулился. Если SResourcesCore ещё нет — тоже считаем, что
+    // грузится.
+    function resourcesLoading(g) {
+        try {
+            const rc = g && g.SResourcesCore;
+            if (!rc) return true;
+            if (rc.LoadingPrimary) return true;
+        } catch { return true; }
+        return false;
+    }
+
+    // Готовность к первому действию: первичные ресурсы догружены и база миссий
+    // BlockPoint уже разобрана. До этого первые решения строились бы на пустых
+    // данных (нет BlockPoint, CurMissionID 0, пустые звёзды).
+    function resourcesLoaded(g) {
+        if (!g) return false;
+        if (resourcesLoading(g)) return false;
+        try {
+            const bin = blockPointBinOf(g);
+            if (!bin || !(num(bin.Count, 0) > 0)) return false;
+        } catch { return false; }
+        return true;
+    }
+
+    // Сцена готова к действиям. После смены сцены клиент ещё дорисовывает её:
+    // карта мира получает данные миссий отдельным пакетом (`FIsInit`), боевая
+    // сцена — монстров и дверь. Пока это не произошло, пакеты входа/боя не шлём.
+    function sceneSettled(g, scene, now) {
+        if (!scene) return false;
+        if (resourcesLoading(g)) return false;
+        const age = state.sceneAt ? now - num(state.sceneAt) : Infinity;
+        if (scene === 'world') {
+            // `FIsInit` = TProcessorWorldMap разобрал SC_WorldMapInfo и построил
+            // карту. Если процессор не поймали — не блокируем навсегда.
+            let init = null;
+            try { init = state.world ? !!state.world.FIsInit : null; } catch { init = null; }
+            if (init === false && age < WORLD_READY_TIMEOUT_MS) return false;
+            return age >= WORLD_SETTLE_MS;
+        }
+        if (scene === 'battle') {
+            // Боевая сцена создаётся только после загрузки ресурсов боя.
+            if (!state.battleScene) return false;
+            return age >= BATTLE_SETTLE_MS;
+        }
+        return true;
+    }
+
     // ------------------------------------------------------------------ цикл
     function evaluateTick(g, opts) {
         const now = Date.now();
@@ -11899,8 +12036,46 @@ if (__S777.enabled('autoQuest')) {
         const charLevel = charLevelOf(g, ch);
         if (charLevel > 0) state.charLevel = charLevel;
         const scene = sceneOf(g);
+        if (scene !== state.sceneSeen) {
+            state.sceneSeen = scene;
+            state.sceneAt = now;
+        }
         const vitNow = vitalityOf(g);
         trackVitality(vitNow);
+        // Первичная прогрузка ресурсов: не трогаем сцену и задания, пока игра
+        // не отдала базу миссий и не завершила стартовые загрузки. Иначе первый
+        // же квест-шаг уходит в пустую карту (CurMissionID 0, звёзды 0), и все
+        // дальнейшие решения строятся на неверных данных. На старте ждём один раз
+        // (BlockPoint + известная сцена), а дальше — каждую подгрузку первичных
+        // ресурсов, в том числе вход в боевую сцену.
+        if (!state.resourcesReady) {
+            if (!state.bootSince) state.bootSince = now;
+            const bootLong = now - num(state.bootSince) > 30000;
+            const sceneKnown = !!scene && scene !== 'unknown';
+            if ((!sceneKnown || !resourcesLoaded(g)) && !bootLong) {
+                setStatus('ожидание загрузки ресурсов', '', { statusKey: 'status.waitingData' });
+                return;
+            }
+            state.resourcesReady = true;
+            addLog('ресурсы игры загружены — начинаю работу', 'ok');
+        } else if (resourcesLoading(g)) {
+            // Вход в боевую сцену и прочие подгрузки: на экране «Loading Game
+            // Resources», сцена ещё не готова — не шлём пакеты поверх лоадера и
+            // не начинаем бой, пока игра не догрузит ресурсы. Защита от залипшего
+            // счётчика: если загрузка висит дольше минуты, продолжаем работу.
+            if (!state.loadSince) state.loadSince = now;
+            // Пока не прошла минута — честно ждём лоадер. После минуты счётчик
+            // считаем залипшим и работаем дальше; отметку не сбрасываем, иначе
+            // следующий тик снова завёл бы новый отсчёт и модуль замирал бы
+            // навсегда в режиме «один тик в минуту». Сброс — только когда
+            // загрузка реально завершилась (ветка else ниже).
+            if (now - num(state.loadSince) <= 60000) {
+                setStatus('ожидание загрузки ресурсов', '', { statusKey: 'status.waitingData' });
+                return;
+            }
+        } else if (state.loadSince) {
+            state.loadSince = 0;
+        }
         // Принудительно остановленная серия стамины может оставить героя в
         // бою: доводим выход в город, даже когда автоматика уже выключена.
         if (state.spendExitAt) driveSpendExit(g, scene, now);
@@ -12015,7 +12190,7 @@ if (__S777.enabled('autoQuest')) {
             if (decision === 'fight') {
                 const target = stageTargetOf(g, snap);
                 const need = killRemaining(snap);
-                // Сервер уже засчитал стадию (Stage cleared / 5 звёзд): вход
+                // Сервер уже засчитал стадию (Stage cleared): вход
                 // не начнёт бой и не сдвинет kill-цель. Ведём следующее боевое
                 // задание, а в журнал пишем одну сводку на все такие задания.
                 // Это не «выбрасывание» заданий: они остаются в списке и
@@ -12065,7 +12240,7 @@ if (__S777.enabled('autoQuest')) {
         // одинаковых «Stage cleared» в журнале. Задания не выбрасываются —
         // вернёмся к ним после Reset или повторной попытки.
         if (blockedStageCount > 0) {
-            detail('stage-done-all', '[quest] стадий недоступно (Stage cleared / 5 звёзд): ' +
+            detail('stage-done-all', '[quest] стадий недоступно (Stage cleared): ' +
                 blockedStageCount +
                 (blockedStageLabels.length ? ' (' + blockedStageLabels.join(', ') + ')' : '') +
                 ' — обхожу до повторной попытки', 'warn', 3600000);
