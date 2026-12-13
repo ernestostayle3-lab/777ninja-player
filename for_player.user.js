@@ -7706,7 +7706,7 @@ if (__S777.enabled('autoQuest')) {
 
     const LOG_PREFIX = '[auto-quest]';
     const CFG_KEY = 'aq_cfg_v1';
-    const MODULE_VERSION = '1.10.32';
+    const MODULE_VERSION = '1.10.33';
     // Уровни журнала: в панели каждая строка окрашена, в консоли — префикс.
     const LOG_LEVELS = { info: '·', action: '▶', ok: '✓', warn: '!', err: '✕' };
     const LOG_LIMIT = 200;       // сколько строк хранить
@@ -8489,8 +8489,7 @@ if (__S777.enabled('autoQuest')) {
     const FAST_ENTRY_GUARD_MS = 3000; // после быстрого входа не дублируем BattleStart, пока грузится сцена
     const SPEND_REQUIRED_GROUPS = 3; // «Потратить стамину»: на входе должно быть ровно 3 группы
     const NO_SCENE_BACKOFF_MS = 60000; // не входим в ту же стадию без живой сцены минуту
-    const WORLD_SETTLE_MS = 1500;    // после входа на карту ждём её данные и отрисовку
-    const BATTLE_SETTLE_MS = 800;    // после появления боевой сцены ждём монстров/дверь
+    const SCENE_FALLBACK_MS = 2000;  // сцену не поймали хуком — не ждём дольше
     const WORLD_READY_TIMEOUT_MS = 20000; // карта так и не прислала данные — не висим
     const STAGE_DONE_MS = 3600000;   // «Stage cleared»: стадию не трогаем (снимает Reset/перезапуск)
     const ENTER_ASSESS_MS = 8000;    // SC_StarInfo в это время после входа = оценка уже зачищенной стадии
@@ -8553,7 +8552,6 @@ if (__S777.enabled('autoQuest')) {
         hasData: false,
         resourcesReady: false, // первичная прогрузка ресурсов игры завершена (гейт первого действия)
         bootSince: 0,         // когда впервые дошли до гейта ресурсов
-        loadSince: 0,         // когда началась текущая подгрузка ресурсов (вход в бой и т.п.)
         sceneSeen: '',        // последняя замеченная сцена (для паузы после перехода)
         sceneAt: 0,           // когда сцена сменилась на sceneSeen
         bsSceneSeen: false,   // первая боевая сцена сессии загружена (гейт авто-скипа)
@@ -11970,23 +11968,24 @@ if (__S777.enabled('autoQuest')) {
 
     // Сцена готова к действиям. После смены сцены клиент ещё дорисовывает её:
     // карта мира получает данные миссий отдельным пакетом (`FIsInit`), боевая
-    // сцена — монстров и дверь. Пока это не произошло, пакеты входа/боя не шлём.
+    // сцена — монстров и дверь. Ждём только реальную готовность и никаких
+    // искусственных пауз: иначе модуль простаивает по 1–1.5 с на каждом входе.
     function sceneSettled(g, scene, now) {
         if (!scene) return false;
-        if (resourcesLoading(g)) return false;
         const age = state.sceneAt ? now - num(state.sceneAt) : Infinity;
         if (scene === 'world') {
             // `FIsInit` = TProcessorWorldMap разобрал SC_WorldMapInfo и построил
             // карту. Если процессор не поймали — не блокируем навсегда.
             let init = null;
             try { init = state.world ? !!state.world.FIsInit : null; } catch { init = null; }
-            if (init === false && age < WORLD_READY_TIMEOUT_MS) return false;
-            return age >= WORLD_SETTLE_MS;
+            if (init === false) return age >= WORLD_READY_TIMEOUT_MS;
+            return true;
         }
         if (scene === 'battle') {
-            // Боевая сцена создаётся только после загрузки ресурсов боя.
-            if (!state.battleScene) return false;
-            return age >= BATTLE_SETTLE_MS;
+            // Боевая сцена создаётся при загрузке ресурсов боя. Если её не
+            // поймали (другой процессор/поздний hook) — не простаиваем.
+            if (state.battleScene) return true;
+            return age >= SCENE_FALLBACK_MS;
         }
         return true;
     }
@@ -12045,9 +12044,9 @@ if (__S777.enabled('autoQuest')) {
         // Первичная прогрузка ресурсов: не трогаем сцену и задания, пока игра
         // не отдала базу миссий и не завершила стартовые загрузки. Иначе первый
         // же квест-шаг уходит в пустую карту (CurMissionID 0, звёзды 0), и все
-        // дальнейшие решения строятся на неверных данных. На старте ждём один раз
-        // (BlockPoint + известная сцена), а дальше — каждую подгрузку первичных
-        // ресурсов, в том числе вход в боевую сцену.
+        // дальнейшие решения строятся на неверных данных. Ждём один раз на старте;
+        // дальше подгрузки сцен не тормозят цикл (иначе на каждом переходе
+        // модуль простаивал бы на счётчике `LoadingPrimary`).
         if (!state.resourcesReady) {
             if (!state.bootSince) state.bootSince = now;
             const bootLong = now - num(state.bootSince) > 30000;
@@ -12058,23 +12057,6 @@ if (__S777.enabled('autoQuest')) {
             }
             state.resourcesReady = true;
             addLog('ресурсы игры загружены — начинаю работу', 'ok');
-        } else if (resourcesLoading(g)) {
-            // Вход в боевую сцену и прочие подгрузки: на экране «Loading Game
-            // Resources», сцена ещё не готова — не шлём пакеты поверх лоадера и
-            // не начинаем бой, пока игра не догрузит ресурсы. Защита от залипшего
-            // счётчика: если загрузка висит дольше минуты, продолжаем работу.
-            if (!state.loadSince) state.loadSince = now;
-            // Пока не прошла минута — честно ждём лоадер. После минуты счётчик
-            // считаем залипшим и работаем дальше; отметку не сбрасываем, иначе
-            // следующий тик снова завёл бы новый отсчёт и модуль замирал бы
-            // навсегда в режиме «один тик в минуту». Сброс — только когда
-            // загрузка реально завершилась (ветка else ниже).
-            if (now - num(state.loadSince) <= 60000) {
-                setStatus('ожидание загрузки ресурсов', '', { statusKey: 'status.waitingData' });
-                return;
-            }
-        } else if (state.loadSince) {
-            state.loadSince = 0;
         }
         // Принудительно остановленная серия стамины может оставить героя в
         // бою: доводим выход в город, даже когда автоматика уже выключена.
